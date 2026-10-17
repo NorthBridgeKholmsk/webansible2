@@ -1,3 +1,9 @@
+<%# Форма создания/редактирования плейбука: имя, описание и конструктор ветвлений по ОС.
+    Конструктор (JS initPlaybookBuilder): кнопка «Добавить ветвление по ОС» открывает модалку
+    выбора ОС; плеи внутри ветвления — строки с выпадающим списком, отфильтрованным по ОС
+    секции, и перетаскиванием для порядка. Плеи по ОС передаются в JS одним JSON-атрибутом. %>
+<% plays_by_os = Play.order(:name).group_by(&:os_type)
+     .transform_values { |ps| ps.map { |p| [p.id, p.name] } } %>
 <% if @playbook.errors.any? %>
   <div class="col-12">
     <div class="alert alert-danger" role="alert">
@@ -22,12 +28,11 @@
 
   <div class="col-12">
     <span class="form-label d-block fw-bold mb-1">Ветвления по ОС</span>
-    <p class="text-muted small mb-3">Добавьте ветвление для типа ОС и заполните его плеями — внутри ветвления плеи выполняются в порядке списка.</p>
+    <p class="text-muted small mb-3">Добавьте ветвление для типа ОС и заполните его плеями — внутри ветвления плеи выполняются в порядке списка. Порядок плеев меняется перетягиванием строк за ручку слева.</p>
 
-    <div id="playbook-sections">
+    <div id="playbook-sections" data-plays-by-os="<%= plays_by_os.to_json %>">
       <% @playbook.sections.each do |section| %>
-        <% prefix = section.persisted? ? "playbook[sections_attributes][#{section.id}]" : "playbook[sections_attributes][]" %>
-        <%= render "playbook_section_block", section: section, name_prefix: prefix %>
+        <%= render "playbook_section_block", section: section, name_prefix: "playbook[sections_attributes][#{section.id}]" %>
       <% end %>
     </div>
 
@@ -44,7 +49,30 @@
   </div>
 <% end %>
 
-<!-- Шаблон пустого ветвления: JS клонирует его по кнопке «Добавить ветвление по ОС». -->
+<!-- Модалка выбора ОС для нового ветвления (и смены ОС у существующего). -->
+<div class="modal fade" id="playbook-os-modal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="playbook-os-modal-title">Добавить ветвление по ОС</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
+      </div>
+      <div class="modal-body">
+        <label for="playbook-os-select" class="form-label">Тип ОС</label>
+        <select id="playbook-os-select" class="form-select">
+          <option value="">— выберите ОС —</option>
+          <%= options_for_select(host_option_select_options("os_type")) %>
+        </select>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
+        <button type="button" id="playbook-os-confirm" class="btn btn-primary">Добавить ветвление</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Шаблон пустого ветвления: JS подставляет свободный числовой индекс в имена полей и выбранную ОС. -->
 <template id="playbook-section-template">
-  <%= render "playbook_section_block", section: PlaybookSection.new, name_prefix: "playbook[sections_attributes][]" %>
+  <%= render "playbook_section_block", section: PlaybookSection.new, name_prefix: "playbook[sections_attributes][__IDX__]" %>
 </template>

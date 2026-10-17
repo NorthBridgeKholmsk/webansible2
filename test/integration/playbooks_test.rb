@@ -97,4 +97,43 @@ class PlaybooksTest < ActionDispatch::IntegrationTest
     @p1.destroy
     assert_empty PlaybookSectionPlay.all
   end
+
+  test "пустая новая строка плея (без play_id) игнорируется при создании" do
+    post playbooks_path, params: { playbook: { name: "pb-empty-row-#{SecureRandom.hex(3)}", sections_attributes: [
+      { os_type: "ubuntu", section_plays_attributes: [{ play_id: @p1.id, position: 0 }, { play_id: "", position: 1 }] }
+    ] } }
+    assert_response :redirect
+
+    sps = Playbook.last.sections.first.section_plays
+    assert_equal 1, sps.count
+    assert_equal @p1.id, sps.first.play_id
+  end
+
+  test "смена порядка плеев перетаскиванием сохраняется через position" do
+    pb = Playbook.create!(name: "pb-order-#{SecureRandom.hex(3)}")
+    s = pb.sections.create!(os_type: "ubuntu")
+    sp1 = s.section_plays.create!(play: @p1, position: 0)
+    sp2 = s.section_plays.create!(play: @p2, position: 1)
+
+    # Форма после перетягивания строк: те же id, поменянные значения position.
+    patch playbook_path(pb), params: { playbook: { name: pb.name, sections_attributes: [
+      { id: s.id, os_type: "ubuntu", section_plays_attributes: [
+        { id: sp2.id, play_id: @p2.id, position: 0 },
+        { id: sp1.id, play_id: @p1.id, position: 1 }
+      ] }
+    ] } }
+    assert_response :redirect
+
+    s.reload
+    assert_equal [@p2.id, @p1.id], s.section_plays.map(&:play_id)
+  end
+
+  test "форма конструктора содержит модалку выбора ОС и список плеев по ОС" do
+    get new_playbook_path
+    assert_response :success
+    body = @response.body
+    assert_includes body, 'id="playbook-os-modal"'
+    assert_includes body, 'data-plays-by-os='
+    assert_includes body, "pl-pb-1-" # имя плея внутри JSON-атрибута data-plays-by-os
+  end
 end

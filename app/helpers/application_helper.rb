@@ -31,4 +31,11 @@ module ApplicationHelper
   def host_option_select_options(category)
     ZabbixOption.options_for(category)
   end
+
+  # Отображаемое имя типа ОС (label из «Типов ОС») по значению;
+  # если значения нет среди включённых опций — показываем само значение.
+  def host_option_label(category, value)
+    return "" if value.blank?
+    ZabbixOption.options_for(category).to_h.invert[value] || value
+  end
 end

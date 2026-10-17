@@ -681,33 +681,73 @@
   }
 
   // Конструктор плейбука: ветвления по ОС и упорядоченные плеи внутри ветвления.
-  // Все изменения — в полях формы (без AJAX): новое ветвление клонирует <template>,
-  // позиции перенумеровываются при каждом изменении, удаление сохранённых записей
-  // оставляет в форме только маркер _destroy (остальные поля блока убираются).
+  // Кнопка «Добавить ветвление по ОС» открывает модалку выбора ОС (из «Типов ОС»);
+  // подтверждение добавляет блок ветвления из <template> с подставленной выбранной ОС.
+  // Плеи — строки с выпадающим списком, отфильтрованным по ОС секции; порядок строк
+  // меняется перетаскиванием (HTML5 drag&drop за ручку). Все изменения — в полях формы
+  // (без AJAX): сохранённые записи несут явный id и индекс [id], новые получают свободные
+  // числовые индексы, значения position пересчитываются 0..n-1 по порядку DOM. Удаление
+  // сохранённой записи оставляет в форме только скрытые поля id + _destroy=1.
   function initPlaybookBuilder() {
     var container = document.getElementById("playbook-sections");
     if (!container) return;
 
     var template = document.getElementById("playbook-section-template");
     var addBtn = document.getElementById("add-os-section-btn");
+    var modalEl = document.getElementById("playbook-os-modal");
+    var osSelect = document.getElementById("playbook-os-select");
+    var confirmBtn = document.getElementById("playbook-os-confirm");
 
-    // Перенумеровать position-поля плеев ветвления (0..n-1, в порядке DOM).
-    function renumber(sectionEl) {
-      sectionEl.querySelectorAll(".section-plays .play-row").forEach(function (row, i) {
-        var pos = row.querySelector('input[name$="[position]"]');
+    // Плeи по ОС для выпадающих списков новых строк: {os_type: [[id, имя], ...]}.
+    var playsByOs = {};
+    try { playsByOs = JSON.parse(container.getAttribute("data-plays-by-os") || "{}"); } catch (err) { playsByOs = {}; }
+
+    // Пересчитать значения position видимых строк ветвления: 0..n-1 в порядке DOM.
+    function renumber(scopeEl) {
+      var list = scopeEl.classList.contains("section-plays") ? scopeEl : scopeEl.querySelector(".section-plays");
+      if (!list) return;
+      var i = 0;
+      Array.prototype.forEach.call(list.querySelectorAll(".play-row"), function (row) {
+        if (row.classList.contains("pb-destroyed")) return;
+        var pos = row.querySelector("[data-position-input]");
         if (pos) { pos.value = String(i); }
+        i += 1;
       });
     }
 
-    // Удалить ветвление/строку плея: для сохранённых записей в форме остаётся
-    // только маркер _destroy=1, видимая часть блока скрывается.
-    function destroyBlock(el, markerSelector) {
-      var marker = el.querySelector(markerSelector);
-      if (!marker) { el.remove(); return; }
-      marker.value = "1";
-      Array.prototype.slice.call(el.children).forEach(function (child) {
-        if (child !== marker) { child.remove(); }
+    // Следующий свободный числовой индекс ветвления: больше всех занятых
+    // (у сохранённых записей — их id, у новых — ранее выданные индексы).
+    function nextSectionIndex() {
+      var max = -1;
+      container.querySelectorAll(".playbook-section[data-name-prefix]").forEach(function (el) {
+        var m = el.getAttribute("data-name-prefix").match(/\[(\d+)\]$/);
+        if (m) { var n = parseInt(m[1], 10); if (n > max) { max = n; } }
       });
+      return max + 1;
+    }
+
+    // Следующий свободный числовой индекс строки плея внутри ветвления.
+    function nextPlayIndex(sectionEl) {
+      var max = -1;
+      sectionEl.querySelectorAll(".section-plays [name*='[section_plays_attributes]']").forEach(function (el) {
+        var m = el.getAttribute("name").match(/\[section_plays_attributes\]\[(\d+)\]/);
+        if (m) { var n = parseInt(m[1], 10); if (n > max) { max = n; } }
+      });
+      return max + 1;
+    }
+
+    // Удалить ветвление/строку плея: для сохранённых записей в форме остаются только
+    // скрытые поля id + _destroy=1 (data-pb-keep), видимая часть блока скрывается.
+    function destroyBlock(el) {
+      var keep = el.querySelectorAll("[data-pb-keep]");
+      if (keep.length === 0) { el.remove(); return; }
+      Array.prototype.forEach.call(keep, function (input) {
+        if (input.getAttribute("name").indexOf("_destroy") !== -1) { input.value = "1"; }
+      });
+      Array.prototype.slice.call(el.children).forEach(function (child) {
+        if (!child.hasAttribute("data-pb-keep")) { child.remove(); }
+      });
+      el.classList.add("pb-destroyed");
       el.style.display = "none";
     }
 
@@ -720,74 +760,191 @@
       return b;
     }
 
-    // Строка плея в ветвлении (добавляется из выпадающего списка).
-    function addPlayRow(select, optionText) {
-      var sectionEl = select.closest(".playbook-section");
-      var prefix = select.getAttribute("data-name-prefix") + "[section_plays_attributes][]";
+    // Строка плея в ветвлении: ручка перетаскивания, выпадающий список, отфильтрованный
+    // по ОС секции, скрытое position и кнопка удаления. Индекс явный (см. nextPlayIndex).
+    function addPlayRow(sectionEl) {
+      var os = sectionEl.getAttribute("data-os");
+      var prefix = sectionEl.getAttribute("data-name-prefix") + "[section_plays_attributes][" + nextPlayIndex(sectionEl) + "]";
+
       var row = document.createElement("div");
       row.className = "d-flex align-items-center gap-2 mb-1 play-row";
 
-      var badge = document.createElement("span");
-      badge.className = "badge bg-secondary text-break";
-      badge.textContent = optionText;
+      var handle = document.createElement("span");
+      handle.className = "play-drag-handle text-secondary";
+      handle.title = "Перетащите, чтобы изменить порядок";
+      handle.innerHTML = '<i class="bi bi-grip-vertical"></i>';
 
-      var idInput = document.createElement("input");
-      idInput.type = "hidden";
-      idInput.name = prefix + "[play_id]";
-      idInput.value = select.value;
+      var select = document.createElement("select");
+      select.className = "form-select form-select-sm flex-grow-1 play-select";
+      select.name = prefix + "[play_id]";
+      var blank = document.createElement("option");
+      blank.value = "";
+      blank.textContent = "\u2014 выберите плей \u2014";
+      select.appendChild(blank);
+      (playsByOs[os] || []).forEach(function (p) {
+        var opt = document.createElement("option");
+        opt.value = String(p[0]);
+        opt.textContent = p[1];
+        select.appendChild(opt);
+      });
 
       var posInput = document.createElement("input");
       posInput.type = "hidden";
       posInput.name = prefix + "[position]";
       posInput.value = "0"; // renumber() сразу поправит
+      posInput.setAttribute("data-position-input", "");
 
-      row.appendChild(badge);
-      row.appendChild(idInput);
+      var removeBtn = makeBtn("btn-outline-danger", "bi-x-lg", "Убрать плей из ветвления");
+      removeBtn.classList.add("play-remove-btn");
+
+      row.appendChild(handle);
+      row.appendChild(select);
       row.appendChild(posInput);
-      row.appendChild(makeBtn("btn-outline-secondary", "bi-arrow-up", "Выше"));
-      row.appendChild(makeBtn("btn-outline-secondary", "bi-arrow-down", "Ниже"));
-      row.appendChild(makeBtn("btn-outline-danger", "bi-x-lg", "Убрать плей"));
+      row.appendChild(removeBtn);
 
       sectionEl.querySelector(".section-plays").appendChild(row);
-      select.value = "";
       renumber(sectionEl);
     }
 
-    // Кнопки внутри ветвлений (делегирование: новые блоки появляются динамически).
-    container.addEventListener("click", function (e) {
-      var btn = e.target.closest ? e.target.closest("button") : null;
-      if (!btn || !container.contains(btn)) return;
+    // --- Модалка выбора ОС: новое ветвление или смена ОС у существующего. ---
+    var osModal = null;
+    var pendingSectionEl = null; // секция, у которой меняем ОС; null — создаём новое ветвление
 
-      if (btn.classList.contains("section-remove-btn")) {
-        destroyBlock(btn.closest(".playbook-section"), "[data-section-destroy]");
-      } else if (btn.classList.contains("play-remove-btn")) {
-        var row = btn.closest(".play-row");
-        destroyBlock(row, "[data-play-destroy]");
-        renumber(row.parentElement);
-      } else if (btn.classList.contains("play-move-up") || btn.classList.contains("play-move-down")) {
-        var r = btn.closest(".play-row");
-        var parent = r.parentElement;
-        var up = btn.classList.contains("play-move-up");
-        var sib = up ? r.previousElementSibling : r.nextElementSibling;
-        if (!sib) return;
-        if (up) { parent.insertBefore(r, sib); } else { parent.insertBefore(sib, r); }
-        renumber(parent);
-      }
-    });
+    function openOsModal(sectionEl) {
+      if (!modalEl || !osSelect || typeof bootstrap === "undefined") return;
+      pendingSectionEl = sectionEl || null;
+      var title = document.getElementById("playbook-os-modal-title");
+      if (title) { title.textContent = sectionEl ? "Изменить ОС ветвления" : "Добавить ветвление по ОС"; }
+      osSelect.value = sectionEl ? (sectionEl.getAttribute("data-os") || "") : "";
+      if (!osModal) { osModal = new bootstrap.Modal(modalEl); }
+      osModal.show();
+    }
 
-    // Выпадающий список «+ Добавить плей…» в ветвлении.
-    container.addEventListener("change", function (e) {
-      var select = e.target.closest ? e.target.closest(".add-play-select") : null;
-      if (!select || !select.value) return;
-      addPlayRow(select, select.options[select.selectedIndex].text);
-    });
+    function onConfirmOs() {
+      var os = osSelect.value;
+      if (!os) { osSelect.focus(); return; }
+      var label = osSelect.options[osSelect.selectedIndex] ? osSelect.options[osSelect.selectedIndex].text : os;
+      if (pendingSectionEl) { setSectionOs(pendingSectionEl, os, label); } else { createSection(os, label); }
+      pendingSectionEl = null;
+      if (osModal) { osModal.hide(); }
+    }
 
-    // Кнопка «Добавить ветвление по ОС» — клонирует пустой шаблон.
-    if (addBtn && template) {
-      addBtn.addEventListener("click", function () {
-        container.appendChild(document.importNode(template.content, true));
-        renumber(container.lastElementChild);
+    function setSectionOs(sectionEl, os, label) {
+      sectionEl.setAttribute("data-os", os);
+      var labelEl = sectionEl.querySelector("[data-os-label]");
+      if (labelEl) { labelEl.textContent = label; }
+      var input = sectionEl.querySelector("[data-os-type-input]");
+      if (input) { input.value = os; }
+    }
+
+    // Ветвление из шаблона: подставляем свободный индекс в имена полей и выбранную ОС.
+    function createSection(os, label) {
+      if (!template) return;
+      var idx = nextSectionIndex();
+      container.appendChild(document.importNode(template.content, true));
+      var sectionEl = container.lastElementChild;
+      sectionEl.setAttribute("data-name-prefix", "playbook[sections_attributes][" + idx + "]");
+      Array.prototype.forEach.call(sectionEl.querySelectorAll("[name]"), function (el) {
+        el.name = el.getAttribute("name").replace("__IDX__", String(idx));
       });
+      setSectionOs(sectionEl, os, label);
+    }
+
+    // init() выполняется несколько раз (DOMContentLoaded + turbo:load/render) —
+    // защищаемся от дублирования обработчиков на одном и том же DOM.
+    if (!container.__pbBound) {
+      container.__pbBound = true;
+
+      // Кнопки внутри ветвлений (делегирование: новые блоки появляются динамически).
+      container.addEventListener("click", function (e) {
+        var btn = e.target.closest ? e.target.closest("button") : null;
+        if (!btn || !container.contains(btn)) return;
+
+        if (btn.classList.contains("section-remove-btn")) {
+          destroyBlock(btn.closest(".playbook-section"));
+        } else if (btn.classList.contains("change-os-btn")) {
+          openOsModal(btn.closest(".playbook-section"));
+        } else if (btn.classList.contains("add-play-btn")) {
+          addPlayRow(btn.closest(".playbook-section"));
+        } else if (btn.classList.contains("play-remove-btn")) {
+          var list = btn.closest(".section-plays");
+          destroyBlock(btn.closest(".play-row"));
+          renumber(list);
+        }
+      });
+
+      // Порядок плеев внутри ветвления: HTML5 drag&drop. draggable включается только
+      // при захвате за ручку — иначе select в строке не работал бы нормально.
+      var draggedRow = null;
+
+      function clearDropMarks() {
+        container.querySelectorAll(".pb-drop-before, .pb-drop-after").forEach(function (el) {
+          el.classList.remove("pb-drop-before", "pb-drop-after");
+        });
+      }
+
+      function finishDrag() {
+        if (!draggedRow) return;
+        draggedRow.removeAttribute("draggable");
+        draggedRow.classList.remove("opacity-50");
+        var sectionEl = draggedRow.closest(".playbook-section");
+        if (sectionEl) { renumber(sectionEl); }
+        draggedRow = null;
+        clearDropMarks();
+      }
+
+      container.addEventListener("mousedown", function (e) {
+        var handle = e.target.closest ? e.target.closest(".play-drag-handle") : null;
+        if (!handle) return;
+        var row = handle.closest(".play-row");
+        if (row && !row.classList.contains("pb-destroyed")) { row.setAttribute("draggable", "true"); }
+      });
+
+      container.addEventListener("dragstart", function (e) {
+        var row = e.target && e.target.closest ? e.target.closest(".play-row") : null;
+        if (!row || row.getAttribute("draggable") !== "true" || row.classList.contains("pb-destroyed")) return;
+        draggedRow = row;
+        row.classList.add("opacity-50");
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          try { e.dataTransfer.setData("text/plain", ""); } catch (err) { /* IE — не поддерживаем */ }
+        }
+      });
+
+      container.addEventListener("dragover", function (e) {
+        if (!draggedRow) return;
+        var row = e.target && e.target.closest ? e.target.closest(".play-row") : null;
+        if (!row || row === draggedRow || row.classList.contains("pb-destroyed")) return;
+        e.preventDefault(); // разрешить drop
+        if (e.dataTransfer) { e.dataTransfer.dropEffect = "move"; }
+        clearDropMarks();
+        var rect = row.getBoundingClientRect();
+        row.classList.add((e.clientY - rect.top) < rect.height / 2 ? "pb-drop-before" : "pb-drop-after");
+      });
+
+      container.addEventListener("drop", function (e) {
+        if (!draggedRow) return;
+        e.preventDefault();
+        var row = e.target && e.target.closest ? e.target.closest(".play-row") : null;
+        if (row && row !== draggedRow && !row.classList.contains("pb-destroyed")) {
+          var rect = row.getBoundingClientRect();
+          var before = (e.clientY - rect.top) < rect.height / 2;
+          row.parentElement.insertBefore(draggedRow, before ? row : row.nextSibling);
+        }
+        finishDrag();
+      });
+
+      container.addEventListener("dragend", function () { finishDrag(); });
+    }
+
+    // Кнопка «Добавить ветвление по ОС» — открывает модалку выбора ОС.
+    if (addBtn && !addBtn.__pbAdd) {
+      addBtn.__pbAdd = true;
+      addBtn.addEventListener("click", function () { openOsModal(null); });
+    }
+    if (confirmBtn && !confirmBtn.__pbConfirm) {
+      confirmBtn.__pbConfirm = true;
+      confirmBtn.addEventListener("click", onConfirmOs);
     }
 
     // Начальная нумерация позиций для серверно-отрендеренных ветвлений.

@@ -189,6 +189,10 @@ table.ba-table a.link-highlight:hover { text-decoration: underline; }
 .flash-success { background-color: #d1e7dd; color: #0f5132; }
 .flash-error, .flash-danger { background-color: #f8d7da; color: #842029; }
 .flash-info { background-color: #cfe8ff; color: #084298; }
+/* ===== Конструктор плейбука: drag&drop строк плеев ===== */
+.play-drag-handle { cursor: grab; user-select: none; }
+.play-row.pb-drop-before { box-shadow: 0 -3px 0 0 var(--ba-primary); border-radius: .25rem; }
+.play-row.pb-drop-after { box-shadow: 0 3px 0 0 var(--ba-primary); border-radius: .25rem; }
 /* ===== Responsive ===== */
 @media (max-width: 768px) {
   .ba-sidebar { position: fixed; z-index: 1020; }

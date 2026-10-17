@@ -1,48 +1,56 @@
 <%# Блок ветвления по ОС в форме плейбука.
     name_prefix — префикс имён полей: "playbook[sections_attributes][ID]" для сохранённых
-    секций, "playbook[sections_attributes][]" для новых (шаблон для JS и повторный рендер). %>
-<div class="card mb-3 playbook-section">
+    секций, "playbook[sections_attributes][__IDX__]" для шаблона нового (JS подставит
+    свободный числовой индекс). Сохранённые записи несут скрытое поле [id] — без него
+    Rails принял бы их за новые и задублировал при редактировании.
+    Плеи — строки: выпадающий список, отфильтрованный по ОС секции (плей с другой ОС
+    остаётся в списке с пометкой), скрытый position и кнопка удаления; порядок строк
+    меняется перетягиванием (JS). %>
+<% section_plays_by_os = Play.where(os_type: section.os_type).order(:name) if section.os_type.present? %>
+<div class="card mb-3 playbook-section" data-os="<%= section.os_type %>" data-name-prefix="<%= name_prefix %>">
   <% if section.persisted? %>
-    <input type="hidden" name="<%= name_prefix %>[_destroy]" value="0" data-section-destroy>
+    <input type="hidden" name="<%= name_prefix %>[id]" value="<%= section.id %>" data-pb-keep>
+    <input type="hidden" name="<%= name_prefix %>[_destroy]" value="0" data-section-destroy data-pb-keep>
   <% end %>
   <div class="card-header bg-white d-flex align-items-center gap-2 py-2">
-    <span class="fw-bold me-auto"><i class="bi bi-hdd-stack me-1"></i>Ветвление по ОС</span>
-    <select name="<%= name_prefix %>[os_type]" class="form-select form-select-sm" style="width: auto;">
-      <% unless section.persisted? %>
-        <option value="">— выберите ОС —</option>
-      <% end %>
-      <%= options_for_select(host_option_select_options("os_type"), section.os_type) %>
-    </select>
-    <button type="button" class="btn btn-sm btn-outline-danger section-remove-btn" title="Удалить ветвление">
-      <i class="bi bi-trash"></i>
+    <span class="badge bg-primary playbook-os-badge"><i class="bi bi-hdd-stack me-1"></i><span data-os-label><%= host_option_label("os_type", section.os_type) %></span></span>
+    <button type="button" class="btn btn-sm btn-outline-secondary change-os-btn" title="Изменить ОС ветвления">
+      <i class="bi bi-arrow-repeat"></i> Изменить ОС
     </button>
+    <div class="ms-auto">
+      <button type="button" class="btn btn-sm btn-outline-danger section-remove-btn" title="Удалить ветвление">
+        <i class="bi bi-trash"></i>
+      </button>
+    </div>
   </div>
+  <input type="hidden" name="<%= name_prefix %>[os_type]" value="<%= section.os_type %>" data-os-type-input>
   <div class="card-body py-2">
     <div class="section-plays mb-2">
       <% section.section_plays.each do |sp| %>
-        <% sp_name = sp.persisted? ? "[#{sp.id}]" : "[]" %>
+        <% row_prefix = "#{name_prefix}[section_plays_attributes][#{sp.id}]" %>
         <div class="d-flex align-items-center gap-2 mb-1 play-row">
-          <span class="badge bg-secondary text-break"><%= sp.play&.name %></span>
-          <input type="hidden" name="<%= name_prefix %>[section_plays_attributes]<%= sp_name %>[play_id]" value="<%= sp.play_id %>">
-          <input type="hidden" name="<%= name_prefix %>[section_plays_attributes]<%= sp_name %>[position]" value="<%= sp.position %>">
+          <span class="play-drag-handle text-secondary" title="Перетащите, чтобы изменить порядок"><i class="bi bi-grip-vertical"></i></span>
+          <select name="<%= row_prefix %>[play_id]" class="form-select form-select-sm flex-grow-1 play-select">
+            <option value="">— выберите плей —</option>
+            <% (section_plays_by_os || []).each do |p| %>
+              <option value="<%= p.id %>" <%= "selected" if p.id == sp.play_id %>><%= p.name %></option>
+            <% end %>
+            <% extra = sp.play if sp.play && sp.play.os_type != section.os_type %>
+            <% if extra %>
+              <option value="<%= extra.id %>" selected><%= extra.name %> (другая ОС)</option>
+            <% end %>
+          </select>
+          <input type="hidden" name="<%= row_prefix %>[position]" value="<%= sp.position %>" data-position-input>
           <% if sp.persisted? %>
-            <input type="hidden" name="<%= name_prefix %>[section_plays_attributes]<%= sp_name %>(_destroy)" value="0" data-play-destroy>
+            <input type="hidden" name="<%= row_prefix %>[id]" value="<%= sp.id %>" data-pb-keep>
+            <input type="hidden" name="<%= row_prefix %>(_destroy)" value="0" data-play-destroy data-pb-keep>
           <% end %>
-          <button type="button" class="btn btn-sm btn-outline-secondary play-move-up" title="Выше"><i class="bi bi-arrow-up"></i></button>
-          <button type="button" class="btn btn-sm btn-outline-secondary play-move-down" title="Ниже"><i class="bi bi-arrow-down"></i></button>
-          <button type="button" class="btn btn-sm btn-outline-danger play-remove-btn" title="Убрать плей"><i class="bi bi-x-lg"></i></button>
+          <button type="button" class="btn btn-sm btn-outline-danger play-remove-btn" title="Убрать плей из ветвления"><i class="bi bi-x-lg"></i></button>
         </div>
       <% end %>
     </div>
-    <select class="form-select form-select-sm add-play-select" data-name-prefix="<%= name_prefix %>" style="max-width: 420px;">
-      <option value="">+ Добавить плей…</option>
-      <% Play.order(:os_type, :name).group_by(&:os_type).each do |os, plays| %>
-        <optgroup label="<%= os %>">
-          <% plays.each do |play| %>
-            <option value="<%= play.id %>"><%= play.name %></option>
-          <% end %>
-        </optgroup>
-      <% end %>
-    </select>
+    <button type="button" class="btn btn-sm btn-outline-primary add-play-btn">
+      <i class="bi bi-plus-lg"></i> Добавить плей
+    </button>
   </div>
 </div>
