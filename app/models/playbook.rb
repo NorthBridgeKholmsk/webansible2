@@ -7,8 +7,9 @@ class Playbook < ApplicationRecord
 
   validates :name, presence: true
 
-  # ОС ветвлений, в которые добавлены плеи (для списка плейбуков).
-  def os_types_with_plays
-    sections.joins(:section_plays).distinct.order(:id).pluck(:os_type)
+  # ОС всех ветвлений плейбука (для списка плейбуков). Дублей ОС в пределах
+  # плейбука быть не может (валидация), distinct — страховка.
+  def os_types
+    sections.distinct.order(:id).pluck(:os_type)
   end
 end

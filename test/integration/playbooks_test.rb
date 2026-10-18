@@ -42,18 +42,18 @@ class PlaybooksTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
   end
 
-  test "список показывает имя и ОС ветвлений, в которые добавлены плеи" do
+  test "список показывает имя и все ОС ветвлений" do
     pb = Playbook.create!(name: "pb-list-#{SecureRandom.hex(3)}")
     s1 = pb.sections.create!(os_type: "ubuntu")
     s1.section_plays.create!(play: @p1, position: 0)
-    pb.sections.create!(os_type: "windows") # пустое ветвление — в списке не отображается
+    pb.sections.create!(os_type: "windows") # пустое ветвление тоже отображается
 
     get playbooks_path
     assert_response :success
     body = @response.body
     assert_match(pb.name, body)
     assert_match(/<span class="badge bg-secondary[^"]*">ubuntu<\/span>/, body)
-    assert_no_match(/<span class="badge bg-secondary[^"]*">windows<\/span>/, body)
+    assert_match(/<span class="badge bg-secondary[^"]*">windows<\/span>/, body)
   end
 
   test "show отображает ветвления с упорядоченными плеями" do
@@ -212,6 +212,20 @@ class PlaybooksTest < ActionDispatch::IntegrationTest
 
     get playbooks_path
     assert_response :success
+    assert_includes @response.body, 'badge bg-secondary me-1">RouteOS</span>'
+  end
+
+  test "в списке плейбуков видны все ОС ветвлений, даже без плеев" do
+    ZabbixOption.create!(category: "os_type", label: "Linux", value: "linux_hosts", enabled: true)
+    ZabbixOption.create!(category: "os_type", label: "RouteOS", value: "winbox", enabled: true)
+    pb = Playbook.create!(name: "pb-all-os-#{SecureRandom.hex(3)}")
+    s1 = pb.sections.create!(os_type: "linux_hosts")
+    s1.section_plays.create!(play: @p1, position: 0)
+    pb.sections.create!(os_type: "winbox") # ветвление без плеев
+
+    get playbooks_path
+    assert_response :success
+    assert_includes @response.body, 'badge bg-secondary me-1">Linux</span>'
     assert_includes @response.body, 'badge bg-secondary me-1">RouteOS</span>'
   end
 end
