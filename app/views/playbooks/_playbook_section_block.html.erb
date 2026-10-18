@@ -43,7 +43,7 @@
           <input type="hidden" name="<%= row_prefix %>[position]" value="<%= sp.position %>" data-position-input>
           <% if sp.persisted? %>
             <input type="hidden" name="<%= row_prefix %>[id]" value="<%= sp.id %>" data-pb-keep>
-            <input type="hidden" name="<%= row_prefix %>(_destroy)" value="0" data-play-destroy data-pb-keep>
+            <input type="hidden" name="<%= row_prefix %>[_destroy]" value="0" data-play-destroy data-pb-keep>
           <% end %>
           <button type="button" class="btn btn-sm btn-outline-danger play-remove-btn" title="Убрать плей из ветвления"><i class="bi bi-x-lg"></i></button>
         </div>

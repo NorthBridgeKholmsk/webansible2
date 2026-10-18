@@ -182,4 +182,36 @@ class PlaybooksTest < ActionDispatch::IntegrationTest
     assert_nil PlaybookSection.find_by(id: a.id)
     assert_equal "ubuntu", pb.sections.reload.first.os_type
   end
+
+  test "форма редактирования содержит корректные имена полей _destroy" do
+    pb = Playbook.create!(name: "pb-fields-#{SecureRandom.hex(3)}")
+    s = pb.sections.create!(os_type: "ubuntu")
+    sp = s.section_plays.create!(play: @p1, position: 0)
+
+    get edit_playbook_path(pb)
+    assert_response :success
+    body = @response.body
+    # Имена полей должны быть [...][_destroy] — с квадратными скобками. С круглыми
+    # браузер шлёт ключ "(_destroy)", который Rails не распознаёт как флаг удаления,
+    # и сохранённые плеи/ветвления молча переживали «удаление» в форме.
+    assert_includes body, "section_plays_attributes][#{sp.id}][_destroy]"
+    assert_includes body, "sections_attributes][#{s.id}][_destroy]"
+  end
+
+  test "show и index показывают метки ОС вместо сырых значений" do
+    ZabbixOption.create!(category: "os_type", label: "RouteOS", value: "winbox", enabled: true)
+    pb = Playbook.create!(name: "pb-labels-#{SecureRandom.hex(3)}")
+    s = pb.sections.create!(os_type: "winbox")
+    s.section_plays.create!(play: @p1, position: 0)
+
+    get playbook_path(pb)
+    assert_response :success
+    # Бейдж должен показывать «RouteOS», а не сырое значение группы Zabbix.
+    assert_includes @response.body, 'badge bg-primary">RouteOS</span>'
+    assert_not_includes @response.body, "winbox"
+
+    get playbooks_path
+    assert_response :success
+    assert_includes @response.body, 'badge bg-secondary me-1">RouteOS</span>'
+  end
 end

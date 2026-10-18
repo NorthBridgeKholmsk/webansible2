@@ -21,7 +21,7 @@
               <span class="text-muted">—</span>
             <% else %>
               <% os_list.each do |os| %>
-                <span class="badge bg-secondary me-1"><%= os %></span>
+                <span class="badge bg-secondary me-1"><%= host_option_label("os_type", os) %></span>
               <% end %>
             <% end %>
           </td>
