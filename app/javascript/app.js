@@ -816,6 +816,12 @@
       var title = document.getElementById("playbook-os-modal-title");
       if (title) { title.textContent = sectionEl ? "Изменить ОС ветвления" : "Добавить ветвление по ОС"; }
       osSelect.value = sectionEl ? (sectionEl.getAttribute("data-os") || "") : "";
+      // ОС, занятые другими живыми ветвлениями, выбрать нельзя.
+      var taken = {};
+      container.querySelectorAll(".playbook-section").forEach(function (s) {
+        if (s !== sectionEl && !s.classList.contains("pb-destroyed")) { taken[s.getAttribute("data-os")] = true; }
+      });
+      Array.prototype.forEach.call(osSelect.options, function (opt) { opt.disabled = !!taken[opt.value]; });
       if (!osModal) { osModal = new bootstrap.Modal(modalEl); }
       osModal.show();
     }
@@ -830,11 +836,21 @@
     }
 
     function setSectionOs(sectionEl, os, label) {
+      if (sectionEl.getAttribute("data-os") === os) return; // та же ОС — ничего не сбрасываем
+
+      // Смена ОС: список плеев ветвления сбрасывается. Сохранённые строки остаются в форме
+      // как скрытые id + _destroy=1 (destroyBlock), новые — просто удаляются из DOM.
+      Array.prototype.forEach.call(
+        sectionEl.querySelectorAll(".play-row:not(.pb-destroyed)"),
+        function (row) { destroyBlock(row); }
+      );
+
       sectionEl.setAttribute("data-os", os);
       var labelEl = sectionEl.querySelector("[data-os-label]");
       if (labelEl) { labelEl.textContent = label; }
       var input = sectionEl.querySelector("[data-os-type-input]");
       if (input) { input.value = os; }
+      renumber(sectionEl);
     }
 
     // Ветвление из шаблона: подставляем свободный индекс в имена полей и выбранную ОС.

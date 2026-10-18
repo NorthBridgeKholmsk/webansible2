@@ -136,4 +136,50 @@ class PlaybooksTest < ActionDispatch::IntegrationTest
     assert_includes body, 'data-plays-by-os='
     assert_includes body, "pl-pb-1-" # имя плея внутри JSON-атрибута data-plays-by-os
   end
+
+  test "смена ОС ветвления сбрасывает его плеи" do
+    pb = Playbook.create!(name: "pb-os-reset-#{SecureRandom.hex(3)}")
+    s = pb.sections.create!(os_type: "ubuntu")
+    sp1 = s.section_plays.create!(play: @p1, position: 0)
+    sp2 = s.section_plays.create!(play: @p2, position: 1)
+
+    # Именно такой payload шлёт JS после подтверждения другой ОС в модалке.
+    patch playbook_path(pb), params: { playbook: { name: pb.name, sections_attributes: [
+      { id: s.id, os_type: "windows", section_plays_attributes: [
+        { id: sp1.id, play_id: @p1.id, _destroy: "1" },
+        { id: sp2.id, play_id: @p2.id, _destroy: "1" }
+      ] }
+    ] } }
+    assert_response :redirect
+
+    s.reload
+    assert_equal "windows", s.os_type
+    assert_empty s.section_plays
+  end
+
+  test "два ветвления с одной ОС создать нельзя" do
+    name = "pb-dup-os-#{SecureRandom.hex(3)}"
+    post playbooks_path, params: { playbook: { name: name, sections_attributes: [
+      { os_type: "ubuntu" },
+      { os_type: "ubuntu" }
+    ] } }
+    assert_response :unprocessable_entity # форма перерисована с ошибками
+
+    assert_empty Playbook.where(name: name)
+  end
+
+  test "освободившуюся ОС удалённого ветвления можно занять другим" do
+    pb = Playbook.create!(name: "pb-reuse-os-#{SecureRandom.hex(3)}")
+    a = pb.sections.create!(os_type: "ubuntu")
+    b = pb.sections.create!(os_type: "windows")
+
+    patch playbook_path(pb), params: { playbook: { name: pb.name, sections_attributes: [
+      { id: a.id, os_type: "ubuntu", _destroy: "1" },
+      { id: b.id, os_type: "ubuntu" }
+    ] } }
+    assert_response :redirect
+
+    assert_nil PlaybookSection.find_by(id: a.id)
+    assert_equal "ubuntu", pb.sections.reload.first.os_type
+  end
 end
