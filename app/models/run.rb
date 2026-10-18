@@ -14,13 +14,16 @@ class Run < ApplicationRecord
   STATUSES = [STATUS_PENDING, STATUS_RUNNING, STATUS_SUCCEEDED, STATUS_FAILED].freeze
   TERMINAL_STATUSES = [STATUS_SUCCEEDED, STATUS_FAILED].freeze
 
-  belongs_to :play
+  # Запуск относится либо к плею, либо к плейбуку (ровно одному — валидация ниже).
+  belongs_to :play, optional: true
+  belongs_to :playbook, optional: true
   belongs_to :user, optional: true
 
   serialize :hosts_snapshot, coder: JSON
   serialize :variables, coder: JSON
 
   validates :status, inclusion: { in: STATUSES }
+  validate :exactly_one_target
 
   class << self
     # Корневой каталог файлов запусков. Переопределяемый (например, на
@@ -83,6 +86,13 @@ class Run < ApplicationRecord
   end
 
   private
+
+  # Ровно один объект запуска: плей ИЛИ плейбук.
+  def exactly_one_target
+    if [play, playbook].compact.size != 1
+      errors.add(:base, "Укажите плей или плейбук")
+    end
+  end
 
   def pid_alive?
     raw = File.exist?(pid_path) ? File.read(pid_path).strip : ""

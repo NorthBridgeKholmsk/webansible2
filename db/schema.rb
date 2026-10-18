@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.0].define(version: 2026_10_17_120000) do
+ActiveRecord::Schema[7.0].define(version: 2026_10_18_000000) do
   create_table "common_variables", force: :cascade do |t|
     t.string "name", null: false
     t.text "value"
@@ -90,7 +90,7 @@ ActiveRecord::Schema[7.0].define(version: 2026_10_17_120000) do
   end
 
   create_table "runs", force: :cascade do |t|
-    t.integer "play_id", null: false
+    t.integer "play_id"
     t.integer "user_id"
     t.string "status", default: "pending", null: false
     t.integer "exit_code"
@@ -100,7 +100,9 @@ ActiveRecord::Schema[7.0].define(version: 2026_10_17_120000) do
     t.text "variables"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.integer "playbook_id"
     t.index ["play_id"], name: "index_runs_on_play_id"
+    t.index ["playbook_id"], name: "index_runs_on_playbook_id"
   end
 
   create_table "settings", force: :cascade do |t|
@@ -148,4 +150,5 @@ ActiveRecord::Schema[7.0].define(version: 2026_10_17_120000) do
   add_foreign_key "playbook_section_plays", "playbook_sections"
   add_foreign_key "playbook_section_plays", "plays"
   add_foreign_key "playbook_sections", "playbooks"
+  add_foreign_key "runs", "playbooks"
 end

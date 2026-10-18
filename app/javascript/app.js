@@ -417,7 +417,8 @@
   // по кнопке «Применить» (+ «Сбросить») + счётчик выбранных.
   function bindRunForm() {
     var select = document.getElementById("run-play-select");
-    if (!select) return; // не страница запуска
+    var pbSelect = document.getElementById("run-playbook-select");
+    if (!select && !pbSelect) return; // не страница запуска
 
     var container = document.getElementById("run-variables-container");
     var hint = document.getElementById("run-variables-hint");
@@ -426,6 +427,7 @@
     var emptyMsg = document.getElementById("run-hosts-empty");
     var countEl = document.getElementById("run-selected-count");
     var selectAll = document.getElementById("run-select-all");
+    var summaryEl = document.getElementById("run-playbook-summary");
 
     // --- Переменные из плея (fetch при смене выбора) ---
     function buildVariableRow(idx, name, value) {
@@ -456,14 +458,38 @@
 
     function showHint(text) {
       if (!hint) return;
-      hint.textContent = text || "Выберите плей — список переменных подгрузится из него.";
+      hint.textContent = text || "Выберите плей или плейбук — список переменных подгрузится.";
       hint.style.display = "";
     }
 
-    function loadVariables(playId) {
+    // Сводка ветвлений плейбука (бейджи в #run-playbook-summary).
+    function clearSummary() {
+      if (!summaryEl) return;
+      summaryEl.innerHTML = "";
+    }
+
+    function renderSummary(sections) {
+      if (!summaryEl || !Array.isArray(sections) || sections.length === 0) return;
+      var label = document.createElement("label");
+      label.className = "form-label mb-1";
+      label.textContent = "Ветвления плейбука";
+      summaryEl.appendChild(label);
+      sections.forEach(function (s) {
+        var badge = document.createElement("span");
+        badge.className = "badge bg-secondary me-1";
+        badge.textContent = s.label + ": " + s.plays;
+        summaryEl.appendChild(badge);
+      });
+    }
+
+    // target: null | { type: "play"|"playbook", id }. Для плея эндпоинт отдаёт
+    // массив переменных, для плейбука — объект { variables, sections }.
+    function loadVariables(target) {
       container.innerHTML = "";
-      if (!playId) { showHint(); return; }
-      fetch("/run/variables?play_id=" + encodeURIComponent(playId), {
+      clearSummary();
+      if (!target || !target.id) { showHint(); return; }
+      var param = (target.type === "playbook") ? "playbook_id=" : "play_id=";
+      fetch("/run/variables?" + param + encodeURIComponent(target.id), {
         headers: { Accept: "application/json" }
       })
         .then(function (res) {
@@ -472,19 +498,36 @@
           });
         })
         .then(function (result) {
-          if (!result.ok || !Array.isArray(result.data)) {
+          if (!result.ok || result.data === null || result.data === undefined) {
             showHint((result.data && result.data.error) ? result.data.error : "Не удалось загрузить переменные");
             return;
           }
+          var data = Array.isArray(result.data) ? { variables: result.data } : result.data;
+          if (!Array.isArray(data.variables)) {
+            showHint(data.error || "Не удалось загрузить переменные");
+            return;
+          }
           hint.style.display = "none";
-          result.data.forEach(function (v, i) { container.appendChild(buildVariableRow(i, v.name, v.value)); });
+          data.variables.forEach(function (v, i) { container.appendChild(buildVariableRow(i, v.name, v.value)); });
+          renderSummary(data.sections);
         })
         .catch(function () { showHint("Не удалось загрузить переменные"); });
     }
 
-    if (!select.__baRunSelect) {
+    // Селекторы взаимоисключающие: выбор одного очищает другой.
+    function onTargetChange(changedEl) {
+      var other = (changedEl === select) ? pbSelect : select;
+      if (other && other.value !== "") { other.value = ""; }
+      loadVariables({ type: (changedEl === select) ? "play" : "playbook", id: changedEl.value });
+    }
+
+    if (select && !select.__baRunSelect) {
       select.__baRunSelect = true;
-      select.addEventListener("change", function () { loadVariables(select.value); });
+      select.addEventListener("change", function () { onTargetChange(select); });
+    }
+    if (pbSelect && !pbSelect.__baRunPbSelect) {
+      pbSelect.__baRunPbSelect = true;
+      pbSelect.addEventListener("change", function () { onTargetChange(pbSelect); });
     }
 
     // «Добавить переменную» — строка после существующих, нумерация продолжается.

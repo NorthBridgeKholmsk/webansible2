@@ -21,13 +21,15 @@ class RunLauncher
     )
   end
 
-  # hosts — массив пар [имя_хоста, эффективные_переменные] (RunVariables.for_host).
-  def self.launch(run, play:, hosts:, form_vars:)
+  # hosts — массив троек [имя_хоста, эффективные_переменные, os_type]
+  # (RunVariables.for_host + Host#os_type). content — YAML запуска: содержимое
+  # плея как есть либо собранный плейбук (PlaybookAssembler.assemble).
+  def self.launch(run, content:, hosts:, form_vars:)
     dir = run.run_dir
     FileUtils.mkdir_p(dir)
     File.chmod(0o700, dir)
 
-    write_protected(dir.join("play.yml"), play.content.to_s)
+    write_protected(dir.join("play.yml"), content.to_s)
     write_protected(dir.join("inventory.yml"), build_inventory(hosts).to_yaml)
     # Переменные формы пишутся всегда (для аудита), но -e добавляется в команду
     # только при непустых — пустой extra-vars файл ansible обрабатывает криво.
@@ -59,13 +61,23 @@ class RunLauncher
     raise LaunchError, "Не удалось запустить ansible-playbook: #{e.message}"
   end
 
-  # Инвентарь в YAML-форме: all.hosts.<имя> = эффективные переменные хоста.
+  # Инвентарь в YAML-форме: all.hosts.<имя> = эффективные переменные хоста,
+  # плюс children-группы по os_type (для плейбуков с ветвлением по ОС —
+  # hosts: <os_type>). Хост остаётся и в all.hosts, чтобы плеи с
+  # «hosts: all» работали как раньше; значения дублируются одинаковыми.
   def self.build_inventory(hosts)
-    hosts_map = {}
-    Array(hosts).each do |name, vars|
-      hosts_map[name.to_s] = (vars || {}).transform_values { |v| v.nil? ? nil : v.to_s }
+    all_hosts = {}
+    groups = Hash.new { |h, k| h[k] = { "hosts" => {} } }
+    Array(hosts).each do |name, vars, os_type|
+      host_vars = (vars || {}).transform_values { |v| v.nil? ? nil : v.to_s }
+      all_hosts[name.to_s] = host_vars
+      # .dup: общий объект в двух местах заставил бы Psych выдать anchor/alias.
+      groups[os_type.to_s]["hosts"][name.to_s] = host_vars.dup if os_type.present?
     end
-    { "all" => { "hosts" => hosts_map } }
+
+    inventory = { "all" => { "hosts" => all_hosts } }
+    inventory["all"]["children"] = groups unless groups.empty?
+    inventory
   end
 
   class << self

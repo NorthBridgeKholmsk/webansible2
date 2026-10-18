@@ -174,7 +174,7 @@ class RunPageTest < ActionDispatch::IntegrationTest
   test "запуск без хостов — ошибка и повторный рендер с предзаполненными переменными" do
     post run_path, params: { play_id: @play.id, host_ids: [] }
     assert_response :unprocessable_entity
-    assert_match("Выберите плей и хотя бы один хост.", @response.body)
+    assert_match("Выберите хотя бы один хост.", @response.body)
 
     # Переменные из YAML сохранены при повторном рендере.
     rows = @response.body.scan(/name="variables\[\d+\]\[name\]"/).size
