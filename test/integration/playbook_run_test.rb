@@ -119,6 +119,10 @@ class PlaybookRunTest < ActionDispatch::IntegrationTest
     post run_path, params: { playbook_id: @playbook.id, host_ids: [h_other.id.to_s] }
     assert_response :unprocessable_entity
     assert_match(/ОС/, @response.body)
+    # Ошибка про хосты — мастер открывается на шаге 3.
+    assert_match(/data-error-step="3"/, @response.body)
+    # Выбор хоста восстановлен в перерисованной форме (чекбокс отмечен).
+    assert_match(%r{id="run-host-#{h_other.id}"[^>]*checked}, @response.body)
     assert_nil Run.last
   end
 
@@ -133,5 +137,136 @@ class PlaybookRunTest < ActionDispatch::IntegrationTest
 
     get run_variables_path, params: { playbook_id: 999_999 }
     assert_response :not_found
+  end
+
+  test "список из vars: плея — структура в /run/variables и YAML-список в vars.yml" do
+    list_play = Play.create!(name: "pbr-list-#{SecureRandom.hex(3)}", os_type: "linux_hosts", content: <<~YAML)
+      ---
+      - name: List play
+        hosts: all
+        vars:
+          apt_direct_hosts:
+            - localhost
+            - 127.0.0.1
+        tasks:
+          - debug: { msg: "list" }
+    YAML
+
+    pb = Playbook.create!(name: "pb-list-#{SecureRandom.hex(3)}")
+    section = pb.sections.create!(os_type: "linux_hosts")
+    section.section_plays.create!(play: list_play, position: 0)
+
+    # (a) Эндпоинт отдаёт структуру (JSON-массив), а не строку '["localhost", ...]'.
+    get run_variables_path, params: { playbook_id: pb.id }
+    assert_response :success
+    data = JSON.parse(@response.body)
+    entry = data["variables"].find { |v| v["name"] == "apt_direct_hosts" }
+    refute_nil entry
+    assert_equal %w[localhost 127.0.0.1], entry["value"]
+
+    # (b) GUI шлёт структуру в скрытом поле raw_value — vars.yml получает настоящий список.
+    h_linux = create_host("pbr-list-1", ip: "10.6.0.21", os_type: "linux_hosts")
+    stub_spawn(exit_code: 0, log_lines: ["ok"])
+
+    post run_path, params: {
+      playbook_id: pb.id,
+      host_ids: [h_linux.id.to_s],
+      variables: { "0" => { name: "apt_direct_hosts", value: "localhost, 127.0.0.1", raw_value: %w[localhost 127.0.0.1].to_json } }
+    }
+    assert_response :redirect
+
+    run = Run.last
+    refute_nil run
+    vars = YAML.safe_load(File.read(run.run_dir.join("vars.yml")))
+    # Настоящий список, а не строка '["localhost", "127.0.0.1"]'.
+    assert_equal %w[localhost 127.0.0.1], vars["apt_direct_hosts"]
+  end
+
+  test "/run/variables с включёнными плеями отдаёт только их переменные и список плеев" do
+    sp_linux = @playbook.sections.find { |s| s.os_type == "linux_hosts" }.section_plays.first
+
+    get run_variables_path, params: { playbook_id: @playbook.id, included_section_play_ids: [sp_linux.id.to_s] }
+    assert_response :success
+    data = JSON.parse(@response.body)
+    # Только переменная включённого (linux) плея.
+    assert_equal ["linux_var"], data["variables"].map { |v| v["name"] }
+    # Секции несут список плеев для чеклиста выбора.
+    linux_sec = data["sections"].find { |s| s["os"] == "linux_hosts" }
+    refute_nil linux_sec
+    assert_equal [sp_linux.id], linux_sec["items"].map { |i| i["id"] }
+  end
+
+  test "запуск плейбука с подмножеством плеев: только включённые в YAML, снапшот исключённых" do
+    h_linux = create_host("pbr-sub-1", ip: "10.6.1.11", os_type: "linux_hosts")
+    sp_linux = @playbook.sections.find { |s| s.os_type == "linux_hosts" }.section_plays.first
+
+    stub_spawn(exit_code: 0, log_lines: ["ok"])
+
+    # Включаем только linux-плей (winbox снят с галки): sentinel + выбранный id.
+    post run_path, params: {
+      playbook_id: @playbook.id,
+      host_ids: [h_linux.id.to_s],
+      included_section_play_ids: ["", sp_linux.id.to_s],
+      variables: {}
+    }
+    assert_response :redirect
+
+    run = Run.last
+    refute_nil run
+    docs = YAML.safe_load(File.read(run.run_dir.join("play.yml")))
+    assert_equal ["Linux play"], docs.map { |d| d["name"] }
+
+    # Снапшот исключённых: winbox-плей.
+    assert_equal [{ "os" => "winbox", "play" => @winbox_play.name }], Array(run.excluded_plays)
+
+    follow_redirect!
+    assert_response :success
+    assert_match(/Исключённые плеи/, @response.body)
+    assert_match(@winbox_play.name, @response.body)
+  end
+
+  test "запуск плейбука без чеклиста — все плеи, снапшот исключённых пуст" do
+    h_linux = create_host("pbr-full-1", ip: "10.6.2.11", os_type: "linux_hosts")
+    h_win = create_host("pbr-full-2", ip: "10.6.2.12", os_type: "winbox")
+
+    stub_spawn(exit_code: 0, log_lines: ["ok"])
+
+    post run_path, params: { playbook_id: @playbook.id, host_ids: [h_linux.id.to_s, h_win.id.to_s], variables: {} }
+    assert_response :redirect
+
+    run = Run.last
+    refute_nil run
+    docs = YAML.safe_load(File.read(run.run_dir.join("play.yml")))
+    assert_equal ["Linux play", "Winbox play"], docs.map { |d| d["name"] }
+    assert_empty Array(run.excluded_plays)
+  end
+
+  test "все галки сняты (только sentinel) — ошибка «выберите хотя бы один плей»" do
+    h_linux = create_host("pbr-none-1", ip: "10.6.3.11", os_type: "linux_hosts")
+
+    stub_spawn(exit_code: 0, log_lines: [])
+
+    post run_path, params: {
+      playbook_id: @playbook.id,
+      host_ids: [h_linux.id.to_s],
+      included_section_play_ids: [""], # только sentinel — все плеи сняты
+      variables: {}
+    }
+    assert_response :unprocessable_entity
+    assert_match(/хотя бы один плей/, @response.body)
+    # Ошибка про плеи — мастер открывается на шаге 1.
+    assert_match(/data-error-step="1"/, @response.body)
+    assert_nil Run.last
+  end
+
+  test "форма запуска — мастер из трёх шагов с кнопками «Назад»/«Далее»" do
+    get run_path
+    assert_response :success
+    assert_match(/id="run-wizard"/, @response.body)
+    (1..3).each { |n| assert_match(Regexp.new("id=\"run-step-#{n}\""), @response.body) }
+    # По умолчанию активен шаг 1: «Назад» скрыт, «Далее» виден, «Запуск» — сабмит, скрыт.
+    assert_match(/id="run-prev"[^>]*d-none[^>]*>Назад</, @response.body)
+    assert_match(/id="run-next" class="btn btn-primary">Далее</, @response.body)
+    assert_match(/value="Запуск" class="btn btn-success d-none" id="run-submit"/, @response.body)
   end
 end

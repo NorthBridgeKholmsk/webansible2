@@ -6,136 +6,186 @@
   <div class="alert alert-danger"><%= @errors %></div>
 <% end %>
 
-<%= form_with url: run_path, method: :post, local: true, id: "run-form" do %>
-  <!-- 1. Плей или плейбук (взаимоисключающие селекторы) -->
-  <div class="mb-3">
-    <div class="row g-2">
-      <div class="col-md-6">
-        <label class="form-label" for="run-play-select">Плей</label>
-        <%= select_tag "play_id", options_from_collection_for_select(@plays, :id, :name, @play&.id), prompt: "Выберите плей", class: "form-select", id: "run-play-select" %>
-      </div>
-      <div class="col-md-6">
-        <label class="form-label" for="run-playbook-select">Плейбук</label>
-        <%= select_tag "playbook_id", options_from_collection_for_select(@playbooks, :id, :name, @playbook&.id), prompt: "Выберите плейбук", class: "form-select", id: "run-playbook-select" %>
-      </div>
-    </div>
-    <p class="text-muted small mt-2 mb-0">Запустится либо один плей на всех выбранных хостах, либо плейбук — каждое его ветвление на хостах соответствующей ОС.</p>
+<!-- Мастер запуска: три шага, переключение кнопками «Назад»/«Далее» внизу.
+     При ошибке сервера (422) сразу открываем шаг, к которому относится ошибка. -->
+<% wiz_step = (@error_step || 1).to_i.clamp(1, 3) %>
+
+<div id="run-wizard" data-error-step="<%= wiz_step %>">
+  <!-- Индикатор шагов (не кликабельный — навигация кнопками внизу) -->
+  <div class="d-flex gap-2 mb-4" id="run-step-indicator">
+    <span class="badge rounded-pill <%= wiz_step == 1 ? 'text-bg-primary' : 'text-bg-light' %>" data-step-badge="1">1. Запуск</span>
+    <span class="badge rounded-pill <%= wiz_step == 2 ? 'text-bg-primary' : 'text-bg-light' %>" data-step-badge="2">2. Переменные</span>
+    <span class="badge rounded-pill <%= wiz_step == 3 ? 'text-bg-primary' : 'text-bg-light' %>" data-step-badge="3">3. Хосты</span>
   </div>
 
-  <!-- Сводка ветвлений выбранного плейбука (глубокая ссылка или выбор в JS) -->
-  <div class="mb-3" id="run-playbook-summary">
-    <% if @playbook %>
-      <label class="form-label mb-1">Ветвления плейбука</label>
-      <% @playbook.sections.each do |section| %>
-        <span class="badge bg-secondary me-1"><%= host_option_label("os_type", section.os_type) %>: <%= section.section_plays.count %></span>
-      <% end %>
-    <% end %>
-  </div>
-
-  <!-- 2. Переменные (из блоков vars: выбранного объекта + дополнительные) -->
-  <div class="mb-3">
-    <label class="form-label">Переменные</label>
-    <% if @variables_error %>
-      <div class="alert alert-warning py-2"><%= @variables_error %></div>
-    <% end %>
-    <p class="text-muted small mb-2" id="run-variables-hint">Выберите плей или плейбук — список переменных подгрузится.</p>
-    <div id="run-variables-container">
-      <% (@parsed_variables || []).each_with_index do |(name, value), i| %>
-        <div class="variable-row mb-2 row g-2">
-          <%= text_field_tag "variables[#{i}][name]", name, class: "form-control", placeholder: "Имя переменной" %>
-          <%= text_field_tag "variables[#{i}][value]", value, class: "form-control", placeholder: "Значение" %>
+  <%= form_with url: run_path, method: :post, local: true, id: "run-form" do %>
+    <!-- Шаг 1 «Запуск»: объект (плей или плейбук) + исключения плеев из плейбука -->
+    <div class="run-wizard-step<%= ' d-none' if wiz_step != 1 %>" id="run-step-1">
+      <!-- Плей или плейбук (взаимоисключающие селекторы) -->
+      <div class="mb-3">
+        <div class="row g-2">
+          <div class="col-md-6">
+            <label class="form-label" for="run-play-select">Плей</label>
+            <%= select_tag "play_id", grouped_select_options(@plays, @play_groups, @play&.id), prompt: "Выберите плей", class: "form-select", id: "run-play-select" %>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label" for="run-playbook-select">Плейбук</label>
+            <%= select_tag "playbook_id", grouped_select_options(@playbooks, @playbook_groups, @playbook&.id), prompt: "Выберите плейбук", class: "form-select", id: "run-playbook-select" %>
+          </div>
         </div>
-      <% end %>
-    </div>
-    <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="add-variable">Добавить переменную</button>
-  </div>
+        <p class="text-muted small mt-2 mb-0">Запустится либо один плей на всех выбранных хостах, либо плейбук — каждое его ветвление на хостах соответствующей ОС.</p>
+      </div>
 
-  <!-- 3. Фильтр хостов -->
-  <div class="mb-3">
-    <label class="form-label">Фильтр хостов</label>
-    <% host_types = @all_hosts.map(&:type).compact.uniq.sort %>
-    <% host_roles = @all_hosts.flat_map { |h| h.role_array }.uniq.sort %>
-    <% host_os_types = @all_hosts.map(&:os_type).compact.uniq.sort %>
-    <% host_orgs = @all_hosts.map { |h| h.organization&.name }.compact.uniq.sort %>
-    <div class="row g-2">
-      <div class="col-md-4">
-        <input type="text" class="form-control" id="run-filter-q" placeholder="Имя или IP (часть)">
-      </div>
-      <div class="col-md-2">
-        <%= select_tag "run-filter-org", options_for_select(host_orgs, ""), prompt: "Организация", class: "form-select" %>
-      </div>
-      <div class="col-md-2">
-        <%= select_tag "run-filter-type", options_for_select(host_types, ""), prompt: "Тип хоста", class: "form-select" %>
-      </div>
-      <div class="col-md-2">
-        <%= select_tag "run-filter-role", options_for_select(host_roles, ""), prompt: "Роль", class: "form-select" %>
-      </div>
-      <div class="col-md-2">
-        <%= select_tag "run-filter-os", options_for_select(host_os_types, ""), prompt: "ОС", class: "form-select" %>
-      </div>
-    </div>
-    <div class="d-flex gap-2 mt-2">
-      <button type="button" id="run-filter-apply" class="btn btn-primary btn-sm">Применить</button>
-      <button type="button" id="run-filter-reset" class="btn btn-outline-secondary btn-sm">Сбросить</button>
-    </div>
-  </div>
-
-  <!-- 4. Список хостов с чекбоксами -->
-  <div class="mb-3">
-    <label class="form-label d-flex align-items-center justify-content-between mb-2">
-      <span>Хосты</span>
-      <span id="run-selected-count" class="text-muted small fw-normal"></span>
-    </label>
-    <% if @all_hosts.empty? %>
-      <div class="alert alert-secondary py-2">Хосты не найдены.</div>
-    <% else %>
-      <div class="d-flex align-items-center mb-1">
-        <input type="checkbox" id="run-select-all" class="form-check-input me-2">
-        <label for="run-select-all" class="form-check-label small text-muted mb-0">Выбрать все видимые</label>
-      </div>
-      <div id="run-hosts-list" class="border rounded" style="max-height: 340px; overflow-y: auto;">
-        <table class="table table-hover align-middle mb-0">
-          <thead>
-            <tr>
-              <th style="width:1%"></th>
-              <th>Название</th>
-              <th>IP</th>
-              <th>Тип</th>
-              <th>Роль</th>
-              <th>ОС</th>
-              <th>Организация</th>
-            </tr>
-          </thead>
-          <tbody>
-            <% @all_hosts.each do |host| %>
-              <tr class="host-run-row"
-                  data-name="<%= host.name %>"
-                  data-ip="<%= host.ip %>"
-                  data-type="<%= host.type %>"
-                  data-role="<%= host.role_array.join(',') %>"
-                  data-os="<%= host.os_type %>"
-                  data-org="<%= host.organization&.name %>">
-                <td>
-                  <%= check_box_tag "host_ids[]", host.id, false, id: "run-host-#{host.id}", class: "form-check-input" %>
-                </td>
-                <td><label for="run-host-<%= host.id %>" class="mb-0"><%= host.name %></label></td>
-                <td><code><%= host.ip %></code></td>
-                <td><%= host.type %></td>
-                <td class="text-muted"><%= host.role_array.join(", ") %></td>
-                <td><%= host.os_type %></td>
-                <td class="text-muted"><%= host.organization&.name %></td>
-              </tr>
+      <!-- Плеи выбранного плейбука: чекбокс-группа, снятие галки = исключить из запуска.
+           Рендерится server-side для глубокой ссылки и пересобирается JS при выборе. -->
+      <div class="mb-3" id="run-playbook-summary">
+        <% if @playbook && @playbook_plays %>
+          <label class="form-label mb-1">Плеи плейбука (снимите галку, чтобы исключить из запуска)</label>
+          <div id="run-plays-container">
+            <%= hidden_field_tag "included_section_play_ids[]", "" %>
+            <% @playbook_plays.each do |sec| %>
+              <% next if sec[:items].empty? %>
+              <div class="mb-2">
+                <div class="fw-semibold small text-muted mb-1"><%= sec[:label] %></div>
+                <div class="border rounded p-2" style="max-height: 200px; overflow-y:auto;">
+                  <% sec[:items].each do |item| %>
+                    <div class="form-check">
+                      <%= check_box_tag "included_section_play_ids[]", item[:id], true, id: "run-sp-#{item[:id]}", class: "form-check-input run-play-checkbox" %>
+                      <label for="run-sp-<%= item[:id] %>" class="form-check-label mb-0"><%= item[:name] %></label>
+                    </div>
+                  <% end %>
+                </div>
+              </div>
             <% end %>
-          </tbody>
-        </table>
+          </div>
+        <% end %>
       </div>
-      <p class="text-muted small mb-0" id="run-hosts-empty" style="display: none;">По заданным условиям хосты не найдены.</p>
-    <% end %>
-  </div>
 
-  <!-- 5. Кнопки -->
-  <div class="d-flex gap-2">
-    <%= submit_tag "Запуск", class: "btn btn-success" %>
-    <%= link_to "Отмена", root_path, class: "btn btn-secondary" %>
-  </div>
-<% end %>
+      <!-- Клиентская валидация шага 1 (до «Далее»): объект выбран, для плейбука — ≥1 плей -->
+      <div class="alert alert-danger py-2 d-none" id="run-step1-error"></div>
+    </div><!-- /Шаг 1 -->
+
+    <!-- Шаг 2: переменные (из блоков vars: выбранного объекта + дополнительные) -->
+    <div class="run-wizard-step<%= ' d-none' if wiz_step != 2 %>" id="run-step-2">
+      <div class="mb-3">
+        <label class="form-label">Переменные</label>
+        <% if @variables_error %>
+          <div class="alert alert-warning py-2"><%= @variables_error %></div>
+        <% end %>
+        <p class="text-muted small mb-2" id="run-variables-hint">Выберите плей или плейбук — список переменных подгрузится.</p>
+        <div id="run-variables-container">
+          <% (@parsed_variables || []).each_with_index do |(name, value), i| %>
+            <div class="variable-row mb-2 row g-2">
+              <%= text_field_tag "variables[#{i}][name]", name, class: "form-control", placeholder: "Имя переменной" %>
+              <% if variable_structured?(value) %>
+                <%= text_field_tag "variables[#{i}][value]", variable_preview(value), readonly: true, class: "form-control", placeholder: "Значение" %>
+                <%= hidden_field_tag "variables[#{i}][raw_value]", JSON.generate(value) %>
+              <% else %>
+                <%= text_field_tag "variables[#{i}][value]", value, class: "form-control", placeholder: "Значение" %>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="add-variable">Добавить переменную</button>
+      </div>
+    </div><!-- /Шаг 2 -->
+
+    <!-- Шаг 3: выбор хостов (фильтр + список) -->
+    <div class="run-wizard-step<%= ' d-none' if wiz_step != 3 %>" id="run-step-3">
+      <!-- Фильтр хостов -->
+      <div class="mb-3">
+        <label class="form-label">Фильтр хостов</label>
+        <% host_types = @all_hosts.map(&:type).compact.uniq.sort %>
+        <% host_roles = @all_hosts.flat_map { |h| h.role_array }.uniq.sort %>
+        <% host_os_types = @all_hosts.map(&:os_type).compact.uniq.sort %>
+        <% host_orgs = @all_hosts.map { |h| h.organization&.name }.compact.uniq.sort %>
+        <div class="row g-2">
+          <div class="col-md-4">
+            <input type="text" class="form-control" id="run-filter-q" placeholder="Имя или IP (часть)">
+          </div>
+          <div class="col-md-2">
+            <%= select_tag "run-filter-org", options_for_select(host_orgs, ""), prompt: "Организация", class: "form-select" %>
+          </div>
+          <div class="col-md-2">
+            <%= select_tag "run-filter-type", options_for_select(host_types, ""), prompt: "Тип хоста", class: "form-select" %>
+          </div>
+          <div class="col-md-2">
+            <%= select_tag "run-filter-role", options_for_select(host_roles, ""), prompt: "Роль", class: "form-select" %>
+          </div>
+          <div class="col-md-2">
+            <%= select_tag "run-filter-os", options_for_select(host_os_types, ""), prompt: "ОС", class: "form-select" %>
+          </div>
+        </div>
+        <div class="d-flex gap-2 mt-2">
+          <button type="button" id="run-filter-apply" class="btn btn-primary btn-sm">Применить</button>
+          <button type="button" id="run-filter-reset" class="btn btn-outline-secondary btn-sm">Сбросить</button>
+        </div>
+      </div>
+
+      <!-- Список хостов с чекбоксами -->
+      <div class="mb-3">
+        <label class="form-label d-flex align-items-center justify-content-between mb-2">
+          <span>Хосты</span>
+          <span id="run-selected-count" class="text-muted small fw-normal"></span>
+        </label>
+        <% if @all_hosts.empty? %>
+          <div class="alert alert-secondary py-2">Хосты не найдены.</div>
+        <% else %>
+          <div class="d-flex align-items-center mb-1">
+            <input type="checkbox" id="run-select-all" class="form-check-input me-2">
+            <label for="run-select-all" class="form-check-label small text-muted mb-0">Выбрать все видимые</label>
+          </div>
+          <div id="run-hosts-list" class="border rounded" style="max-height: 340px; overflow-y: auto;">
+            <table class="table table-hover align-middle mb-0">
+              <thead>
+                <tr>
+                  <th style="width:1%"></th>
+                  <th>Название</th>
+                  <th>IP</th>
+                  <th>Тип</th>
+                  <th>Роль</th>
+                  <th>ОС</th>
+                  <th>Организация</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% @all_hosts.each do |host| %>
+                  <tr class="host-run-row"
+                      data-name="<%= host.name %>"
+                      data-ip="<%= host.ip %>"
+                      data-type="<%= host.type %>"
+                      data-role="<%= host.role_array.join(',') %>"
+                      data-os="<%= host.os_type %>"
+                      data-org="<%= host.organization&.name %>">
+                    <td>
+                      <%= check_box_tag "host_ids[]", host.id, @preselected_host_ids&.include?(host.id.to_s), id: "run-host-#{host.id}", class: "form-check-input" %>
+                    </td>
+                    <td><label for="run-host-<%= host.id %>" class="mb-0"><%= host.name %></label></td>
+                    <td><code><%= host.ip %></code></td>
+                    <td><%= host.type %></td>
+                    <td class="text-muted"><%= host.role_array.join(", ") %></td>
+                    <td><%= host.os_type %></td>
+                    <td class="text-muted"><%= host.organization&.name %></td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+          <p class="text-muted small mb-0" id="run-hosts-empty" style="display: none;">По заданным условиям хосты не найдены.</p>
+        <% end %>
+      </div>
+    </div><!-- /Шаг 3 -->
+
+    <!-- Навигация мастера: «Назад» слева; справа — «Отмена» и «Далее»/«Запуск».
+         Все поля трёх шагов остаются в одной форме, поэтому сабмит с последнего
+         шага отправляет выбор объекта, переменные и хосты целиком. -->
+    <div class="d-flex align-items-center mt-4 pt-3 border-top">
+      <button type="button" id="run-prev" class="btn btn-outline-secondary<%= ' d-none' if wiz_step == 1 %>">Назад</button>
+      <div class="ms-auto d-flex gap-2">
+        <%= link_to "Отмена", root_path, class: "btn btn-secondary" %>
+        <button type="button" id="run-next" class="btn btn-primary<%= ' d-none' if wiz_step == 3 %>">Далее</button>
+        <%= submit_tag "Запуск", class: wiz_step == 3 ? "btn btn-success" : "btn btn-success d-none", id: "run-submit" %>
+      </div>
+    </div>
+  <% end %>
+</div><!-- /run-wizard -->

@@ -10,9 +10,12 @@ class Run < ApplicationRecord
   STATUS_RUNNING = "running"
   STATUS_SUCCEEDED = "succeeded"
   STATUS_FAILED = "failed"
+  # Прерван пользователем (кнопка «Прервать»): в отличие от failed — не сбой,
+  # а намеренная остановка. runs.status — строковый столбец, миграция не нужна.
+  STATUS_CANCELLED = "cancelled"
 
-  STATUSES = [STATUS_PENDING, STATUS_RUNNING, STATUS_SUCCEEDED, STATUS_FAILED].freeze
-  TERMINAL_STATUSES = [STATUS_SUCCEEDED, STATUS_FAILED].freeze
+  STATUSES = [STATUS_PENDING, STATUS_RUNNING, STATUS_SUCCEEDED, STATUS_FAILED, STATUS_CANCELLED].freeze
+  TERMINAL_STATUSES = [STATUS_SUCCEEDED, STATUS_FAILED, STATUS_CANCELLED].freeze
 
   # Запуск относится либо к плею, либо к плейбуку (ровно одному — валидация ниже).
   belongs_to :play, optional: true
@@ -21,6 +24,9 @@ class Run < ApplicationRecord
 
   serialize :hosts_snapshot, coder: JSON
   serialize :variables, coder: JSON
+  # Снапшот плеев, исключённых из запуска плейбука (см. RunsController#create):
+  # [{"os" => <os_type ветвления>, "play" => <имя плея>}, ...]. Пусто для play-run.
+  serialize :excluded_plays, coder: JSON
 
   validates :status, inclusion: { in: STATUSES }
   validate :exactly_one_target
@@ -68,6 +74,26 @@ class Run < ApplicationRecord
   #   - процесс жив          -> running;
   #   - мёртв без маркера    -> failed (убит/упал).
   def refresh_status!
+    # Собираем завершившийся дочерний процесс (zombie), если он есть:
+    # waitpid(WNOHANG) не блокируется — для живого процесса возвращает nil,
+    # для вышедшего забирает его статус. Без этого zombie висят под Puma, а
+    # kill(0) на них успешно проходит, и «завершённый» запуск выглядит живым.
+    if File.exist?(pid_path)
+      Process.waitpid(File.read(pid_path).strip.to_i, Process::WNOHANG) rescue nil
+    end
+
+    # Прерванный (stop!) запуск, который пережил SIGTERM — догоняем SIGKILL'ом
+    # всей группе. Срабатывает при следующем выводе статуса: пока открыта страница,
+    # это поллинг каждые 700 мс; после рестарта Puma — первая загрузка страницы.
+    if status == STATUS_CANCELLED && File.exist?(pid_path) && pid_alive?
+      Process.kill(:KILL, -File.read(pid_path).strip.to_i) rescue nil
+    end
+
+    # Терминальные статусы «липкие»: вывод из маркеров их не перезаписывает —
+    # иначе в гонке (ansible успел записать exit_code в тот же миг, когда пришёл
+    # TERM) прерванный run мог бы переключиться на «Завершён успешно».
+    return if TERMINAL_STATUSES.include?(status)
+
     if File.exist?(exit_code_path)
       code = File.read(exit_code_path).strip.to_i
       self.status = code.zero? ? STATUS_SUCCEEDED : STATUS_FAILED
@@ -77,12 +103,28 @@ class Run < ApplicationRecord
       self.status = STATUS_RUNNING if status == STATUS_PENDING
       self.started_at ||= Time.current
     else
-      unless TERMINAL_STATUSES.include?(status)
-        self.status = STATUS_FAILED
-        self.finished_at ||= Time.current
-      end
+      # Дошли сюда только pending/running (терминальные выше отфильтрованы):
+      # процесс мёртв без маркера exit_code — убит или упал.
+      self.status = STATUS_FAILED
+      self.finished_at ||= Time.current
     end
     save! if changed?
+  end
+
+  # Прерывание запуска: SIGTERM всей группе процессов (RunLauncher стартовал её
+  # с pgroup:true, поэтому pgid == pid) и статус cancelled. Задачи, уже идущие на
+  # хостах, остановить нельзя — ansible не умеет откат; мы убиваем только локальную
+  # группу: sh + ansible-playbook + ssh-клиенты. Если группа переживёт TERM,
+  # refresh_status! догонит её SIGKILL'ом при следующем выводе статуса.
+  # Возвращает false, если запуск уже завершён (повторный клик по кнопке).
+  def stop!
+    return false unless [STATUS_PENDING, STATUS_RUNNING].include?(status)
+
+    if File.exist?(pid_path)
+      Process.kill(:TERM, -File.read(pid_path).strip.to_i) rescue nil # ESRCH — уже умер
+    end
+    update_columns(status: STATUS_CANCELLED, finished_at: Time.current)
+    true
   end
 
   private

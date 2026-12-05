@@ -1,8 +1,27 @@
 class RunsController < ApplicationController
+  # GET /runs — история запусков: список с датой/временем, пользователем и
+  # статусом; клик по строке — страница запуска (/runs/:id) с выводом.
+  def index
+    # Статус выводится из состояния на диске (Run#refresh_status!): обновляем все
+    # незавершённые запуски ДО фильтрации, чтобы фильтр и список были актуальны.
+    # Терминальные статусы «липкие» — они не пересчитываются.
+    Run.where(status: [Run::STATUS_PENDING, Run::STATUS_RUNNING]).find_each(&:refresh_status!)
+
+    scope = Run.includes(:user, :play, :playbook).order(created_at: :desc, id: :desc)
+    if params[:status].present? && Run::STATUSES.include?(params[:status])
+      scope = scope.where(status: params[:status])
+    end
+    @runs = paginate(scope)
+    content_for(:page_title) { "История запусков" }
+  end
+
   # GET /run — страница запуска плея или плейбука.
   def new
-    @plays = Play.order(:name)
-    @playbooks = Playbook.order(:name)
+    @plays = Play.includes(:project_group).order(:name)
+    @playbooks = Playbook.includes(:project_group).order(:name)
+    # Группы для селекторов страницы запуска — не выбираемые заголовки <optgroup>.
+    @play_groups = ProjectGroup.play.order(:name)
+    @playbook_groups = ProjectGroup.playbook.order(:name)
     @all_hosts = Host.includes(:organization).order(:name)
 
     # Глубокие ссылки ?play_id=N / ?playbook_id=N: предзаполняем переменные,
@@ -21,6 +40,8 @@ class RunsController < ApplicationController
           @variables_error = e.message
         end
         @parsed_variables ||= []
+        # Чеклист плеев для server-side рендера (глубокая ссылка): все включены.
+        @playbook_plays = playbook_sections_with_plays(@playbook)
       end
     end
 
@@ -51,18 +72,18 @@ class RunsController < ApplicationController
         render json: { error: "Плейбук не найден" }, status: :not_found and return
       end
 
+      # Переменные пересчитываем только по включённым плеям (если клиент прислал
+      # выбор), чтобы -e не переопределял значения исключённых плеев.
+      included = params[:included_section_play_ids]
       begin
-        parsed = PlaybookAssembler.variables_for(playbook)
+        parsed = PlaybookAssembler.variables_for(playbook, include_section_play_ids: included)
       rescue PlaybookAssembler::AssemblyError => e
         render json: { error: e.message }, status: :unprocessable_entity and return
       end
 
-      sections = playbook.sections.map do |section|
-        { os: section.os_type, label: os_label(section.os_type), plays: section.section_plays.count }
-      end
       render json: {
         variables: parsed.map { |name, value| { name: name, value: value } },
-        sections: sections
+        sections: playbook_sections_with_plays(playbook)
       }
     else
       render json: { error: "Укажите плей или плейбук" }, status: :unprocessable_entity
@@ -73,8 +94,11 @@ class RunsController < ApplicationController
   # снапшотом, пишет файлы (YAML/инвентарь/переменные) и стартует
   # ansible-playbook отсоединённым процессом. Страница запуска — /runs/:id.
   def create
-    @plays = Play.order(:name)
-    @playbooks = Playbook.order(:name)
+    @plays = Play.includes(:project_group).order(:name)
+    @playbooks = Playbook.includes(:project_group).order(:name)
+    # Для перерисовки формы при ошибке (422): те же селекторы с группами.
+    @play_groups = ProjectGroup.play.order(:name)
+    @playbook_groups = ProjectGroup.playbook.order(:name)
     @all_hosts = Host.includes(:organization).order(:name)
     @errors = nil
 
@@ -89,27 +113,56 @@ class RunsController < ApplicationController
     @play = Play.find_by(id: params[:play_id]) if @playbook.nil? && params[:play_id].present?
     hosts = Host.where(id: host_ids).includes(:organization).to_a
 
-    render_new_error("Выберите плей или плейбук и хотя бы один хост.") and return if @playbook.nil? && @play.nil?
-    render_new_error("Выберите хотя бы один хост.") and return if hosts.empty?
+    # При ошибке ниже (422) форма перерисовывается — восстанавливаем в ней выбор хостов.
+    @preselected_host_ids = host_ids
+
+    render_new_error("Выберите плей или плейбук и хотя бы один хост.", 1) and return if @playbook.nil? && @play.nil?
+    render_new_error("Выберите хотя бы один хост.", 3) and return if hosts.empty?
+
+    # Плейбук: какие плеи включить в этот запуск. Чекбокс-группа шлёт массив
+    # included_section_play_ids[]; скрытое sentinel-поле (пустая строка) отличает
+    # «сняты все галки» от «чеклиста не было вовсе». nil → все плеи (совместимость).
+    include_sp_ids = nil
+    excluded_snapshot = []
+    if @playbook
+      all_sps = @playbook.sections.includes(section_plays: :play).flat_map do |section|
+        section.section_plays.sort_by(&:position).map { |sp| [section, sp] }
+      end
+
+      valid_sp_ids = all_sps.map { |_s, sp| sp.id }
+      raw_included = params[:included_section_play_ids]
+      if raw_included.is_a?(Array) # чеклист был отправлен (хотя бы sentinel-поле)
+        include_sp_ids = raw_included.map(&:to_i).reject(&:zero?).select { |i| valid_sp_ids.include?(i) }
+        render_new_error("Выберите хотя бы один плей для запуска.", 1) and return if include_sp_ids.empty?
+
+        excluded_snapshot = all_sps.reject { |_s, sp| include_sp_ids.include?(sp.id) }
+                                  .map { |section, sp| { "os" => section.os_type, "play" => sp.play&.name.to_s } }
+      end
+    end
 
     # Содержимое запуска: YAML плея как есть либо собранный multi-OS плейбук.
     content =
       if @playbook
         begin
-          PlaybookAssembler.assemble(@playbook)
+          PlaybookAssembler.assemble(@playbook, include_section_play_ids: include_sp_ids)
         rescue PlaybookAssembler::AssemblyError => e
-          render_new_error(e.message) and return
+          render_new_error(e.message, 1) and return
         end
       else
         @play.content
       end
 
     # Плейбук: хотя бы один выбранный хост должен совпадать по ОС с непустым
-    # ветвлением (иначе все plays останутся без хостов).
+    # ветвлением (иначе все plays останутся без хостов). Учитываем только
+    # включённые плеи — ветвь может стать пустой после исключения.
     if @playbook
-      section_os = @playbook.sections.select { |s| s.section_plays.exists? }.map(&:os_type)
+      section_os = if include_sp_ids
+                     all_sps.select { |_s, sp| include_sp_ids.include?(sp.id) }.map { |section, _sp| section.os_type }
+                   else
+                     @playbook.sections.select { |s| s.section_plays.exists? }.map(&:os_type)
+                   end
       unless hosts.any? { |h| section_os.include?(h.os_type) }
-        render_new_error("Ни один выбранный хост не подходит по ОС ни одному непустому ветвлению плейбука.") and return
+        render_new_error("Ни один выбранный хост не подходит по ОС ни одному непустому ветвлению плейбука.", 3) and return
       end
     end
 
@@ -124,6 +177,7 @@ class RunsController < ApplicationController
     }
     if @playbook
       run_attrs[:playbook] = @playbook
+      run_attrs[:excluded_plays] = excluded_snapshot
     else
       run_attrs[:play] = @play
     end
@@ -136,7 +190,7 @@ class RunsController < ApplicationController
       # Процесс не стартовал — помечаем запуск провалившимся и показываем ошибку.
       run.update_columns(status: Run::STATUS_FAILED, finished_at: Time.current)
       Rails.logger.error("Run ##{run.id} launch failed: #{e.message}")
-      render_new_error("Не удалось запустить ansible-playbook: #{e.message}") and return
+      render_new_error("Не удалось запустить ansible-playbook: #{e.message}", 3) and return
     end
 
     redirect_to run_show_path(run)
@@ -163,12 +217,27 @@ class RunsController < ApplicationController
     }
   end
 
+  # POST /runs/:id/cancel — прерывание идущего запуска (кнопка «Прервать»).
+  # Run#stop! шлёт SIGTERM группе процессов ansible-playbook и помечает run как
+  # cancelled; если группа не умерла, refresh_status! догонит её KILL'ом.
+  def cancel
+    @run = Run.find(params[:id])
+    if @run.stop!
+      Rails.logger.info("Run ##{@run.id} cancelled by #{current_user&.login}")
+      redirect_to run_show_path(@run), notice: "Запуск прерван"
+    else
+      # Уже завершён (в т.ч. повторный клик по кнопке до редиректа).
+      redirect_to run_show_path(@run), alert: "Запуск уже завершён"
+    end
+  end
+
   helper do
     RUN_STATUS_LABELS = {
       Run::STATUS_PENDING => "Ожидает",
       Run::STATUS_RUNNING => "Выполняется",
       Run::STATUS_SUCCEEDED => "Завершён успешно",
-      Run::STATUS_FAILED => "Ошибка"
+      Run::STATUS_FAILED => "Ошибка",
+      Run::STATUS_CANCELLED => "Прерван"
     }.freeze
 
     def run_status_label(status)
@@ -180,12 +249,18 @@ class RunsController < ApplicationController
       when Run::STATUS_SUCCEEDED then "bg-success"
       when Run::STATUS_FAILED    then "bg-danger"
       when Run::STATUS_RUNNING   then "bg-primary"
+      when Run::STATUS_CANCELLED then "bg-warning text-dark"
       else "bg-secondary"
       end
     end
 
     def format_run_time(time)
       time ? time.strftime("%d.%m.%Y %H:%M:%S") : "—"
+    end
+
+    # Опции фильтра по статусу на странице истории запусков.
+    def run_status_filter_options
+      [["Все", ""]] + Run::STATUSES.map { |s| [run_status_label(s), s] }
     end
 
     # Значения с «секретными» именами не показываем в UI.
@@ -196,10 +271,27 @@ class RunsController < ApplicationController
 
   private
 
+  # Секции плейбука с плеями для чеклиста выбора (форма + /run/variables):
+  # [{os:, label:, count:, items:}]; items — [{id, name, position}] по порядку.
+  def playbook_sections_with_plays(playbook)
+    sections = playbook.sections.includes(section_plays: :play).to_a
+    sections.map do |section|
+      sps = section.section_plays.sort_by(&:position)
+      {
+        os: section.os_type,
+        label: os_label(section.os_type),
+        count: sps.size,
+        items: sps.map { |sp| { id: sp.id, name: sp.play&.name.to_s, position: sp.position } }
+      }
+    end
+  end
+
   # Ошибка формы запуска: сохраняем предзаполнение переменных выбранного
-  # объекта, чтобы повторный рендер не терял состояние.
-  def render_new_error(message)
+  # объекта, чтобы повторный рендер не терял состояние. error_step — шаг
+  # мастера (1/2/3), на котором форма должна открыться при перерисовке.
+  def render_new_error(message, error_step = 1)
     @errors = message
+    @error_step = error_step
     if @playbook && !@parsed_variables
       begin
         @parsed_variables = PlaybookAssembler.variables_for(@playbook)

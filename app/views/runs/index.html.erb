@@ -1,0 +1,58 @@
+<div class="d-flex align-items-center justify-content-between mb-4">
+  <h1 class="h4 mb-0">История запусков</h1>
+</div>
+
+<%= form_with url: run_history_path, method: :get, local: true do %>
+  <div class="card border-0 shadow-sm mb-4">
+    <div class="card-body row g-3 align-items-end">
+      <div class="col-md-4">
+        <%= label_tag :status, "Статус", class: "form-label" %>
+        <%= select_tag :status, options_for_select(run_status_filter_options, params[:status]), class: "form-select" %>
+      </div>
+      <div class="col-md-4 d-flex gap-2">
+        <%= submit_tag "Фильтр", class: "btn btn-primary" %>
+        <%= link_to "Сбросить", run_history_path, class: "btn btn-outline-secondary" %>
+      </div>
+    </div>
+  </div>
+<% end %>
+
+<div class="card border-0 shadow-sm">
+  <table class="table table-hover align-middle mb-0">
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Дата/время</th>
+        <th>Запустил</th>
+        <th>Цель</th>
+        <th>Хосты</th>
+        <th>Статус</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% @runs.each do |run| %>
+        <tr>
+          <!-- Клик по строке — страница запуска с выводом (live-опрос). -->
+          <td><%= link_to run.id, run_show_path(run), class: "text-decoration-none fw-bold" %></td>
+          <td class="text-muted small"><%= format_run_time(run.created_at) %></td>
+          <td><%= run.user&.login || "—" %></td>
+          <td>
+            <% if run.play %>
+              <%= link_to run.play.name, play_path(run.play), class: "text-decoration-none" %>
+              <span class="badge bg-secondary">плей</span>
+            <% else %>
+              <%= link_to run.playbook.name, playbook_path(run.playbook), class: "text-decoration-none" %>
+              <span class="badge bg-info text-dark">плейбук</span>
+            <% end %>
+          </td>
+          <td><%= Array(run.hosts_snapshot).size %></td>
+          <td><span class="badge <%= run_status_badge_class(run.status) %>"><%= run_status_label(run.status) %></span></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+  <% if @runs.empty? %>
+    <div class="card-body text-center text-muted">Запусков нет</div>
+  <% end %>
+  <%= render "shared/pagination" %>
+</div>

@@ -10,15 +10,34 @@
     Запуск #<%= @run.id %>
     <span id="run-status-badge" class="badge <%= run_status_badge_class(@run.status) %>"><%= run_status_label(@run.status) %></span>
   </h1>
+  <% if [Run::STATUS_PENDING, Run::STATUS_RUNNING].include?(@run.status) %>
+    <!-- «Прервать»: POST /runs/:id/cancel (RunsController#cancel). Confirm навешивает JS (bindRunOutputPage). -->
+    <form id="run-cancel-form" action="<%= run_cancel_path(@run) %>" method="post">
+      <button type="submit" class="btn btn-outline-danger">
+        <i class="bi bi-stop-circle"></i> Прервать
+      </button>
+    </form>
+  <% end %>
 </div>
 
 <div class="card border-0 shadow-sm mb-4">
-  <div class="card-header bg-white">Информация</div>
+  <div class="card-header ba-card-header">Информация</div>
   <table class="table align-middle mb-0">
     <% if @run.play %>
       <tr><th class="w-25">Плей</th><td><a href="<%= play_path(@run.play) %>"><%= @run.play.name %></a></td></tr>
     <% else %>
       <tr><th class="w-25">Плейбук</th><td><a href="<%= playbook_path(@run.playbook) %>"><%= @run.playbook.name %></a></td></tr>
+    <% end %>
+    <% excluded = Array(@run.excluded_plays) %>
+    <% if @run.playbook && excluded.any? %>
+      <tr>
+        <th>Исключённые плеи</th>
+        <td>
+          <% excluded.each do |e| %>
+            <span class="badge bg-light text-dark border me-1"><%= e["os"] %>: <%= e["play"] %></span>
+          <% end %>
+        </td>
+      </tr>
     <% end %>
     <tr>
       <th>Хосты</th>
@@ -36,7 +55,7 @@
 </div>
 
 <div class="card border-0 shadow-sm mb-4">
-  <div class="card-header bg-white">Переменные</div>
+  <div class="card-header ba-card-header">Переменные</div>
   <div class="card-body">
     <% run_vars = @run.variables || {} %>
     <% form_vars = run_vars["form"] || {} %>
@@ -78,7 +97,7 @@
 </div>
 
 <div class="card border-0 shadow-sm">
-  <div class="card-header bg-white">Вывод</div>
+  <div class="card-header ba-card-header">Вывод</div>
   <pre id="run-output" data-run-id="<%= @run.id %>"
        style="margin: 0; padding: 1rem; min-height: 220px; max-height: 65vh; overflow: auto; background: #1e1e1e; color: #d4d4d4; font-size: 0.85rem;"></pre>
 </div>
