@@ -1,0 +1,56 @@
+<!-- Рекурсивный узел дерева групп на страницах списков: строка-папка с действиями,
+     тело — сначала подгруппы (по алфавиту), затем прямые записи (по алфавиту).
+     locals: group:, kind:, groups_by_id:, items_by_group:, group_totals:, row_partial: -->
+<% children = groups_by_id.values.select { |g| g.parent_id == group.id }.sort_by(&:name) %>
+<% items = items_by_group[group.id] || [] %>
+<div class="ba-tree-node" data-group-id="<%= group.id %>">
+  <div class="ba-tree-row ba-group-row">
+    <!-- Клик по лейблу (шеврон + имя) сворачивает/разворачивает узел. -->
+    <button type="button" class="ba-group-label" data-ba-collapse="#pg-body-<%= group.id %>" aria-expanded="true" title="Свернуть/развернуть группу">
+      <i class="bi bi-chevron-down pg-chevron-icon"></i>
+      <i class="bi bi-folder-fill text-warning"></i>
+      <span class="ba-group-name fw-semibold"><%= group.name %></span>
+      <span class="badge bg-secondary" title="Записей в группе со всеми подгруппами"><%= (group_totals || {})[group.id] || items.size %></span>
+    </button>
+    <div class="ba-group-actions">
+      <!-- Инлайн-создание подгруппы внутри этой группы. -->
+      <%= form_with url: project_groups_path, method: :post, html: { id: "pg-newchild-#{group.id}", class: "collapse gap-2 align-items-center" } do %>
+        <%= hidden_field_tag "project_group[kind]", kind, id: "pg-newchild-kind-#{group.id}" %>
+        <%= hidden_field_tag "project_group[parent_id]", group.id, id: "pg-newchild-parent-#{group.id}" %>
+        <input type="text" name="project_group[name]" placeholder="Название подгруппы" class="form-control form-control-sm d-inline-block" style="width: 180px;" required>
+        <button type="submit" class="btn btn-sm btn-outline-primary">Создать</button>
+      <% end %>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-ba-collapse="#pg-newchild-<%= group.id %>" title="Добавить подгруппу">
+        <i class="bi bi-folder-plus"></i>
+      </button>
+      <!-- Инлайн-переименование группы. -->
+      <%= form_with model: group, html: { id: "pg-rename-#{group.id}", class: "collapse gap-1 align-items-center" } do |f| %>
+        <%= f.text_field :name, value: group.name, class: "form-control form-control-sm d-inline-block", style: "width: 180px;", required: true, id: "pg-rename-name-#{group.id}" %>
+        <button type="submit" class="btn btn-sm btn-outline-primary">Сохранить</button>
+      <% end %>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-ba-collapse="#pg-rename-<%= group.id %>" title="Переименовать группу">
+        <i class="bi bi-pencil"></i>
+      </button>
+      <%= link_to project_group_path(group), class: "btn btn-sm btn-outline-danger", title: "Удалить группу", data: { turbo_method: :delete, turbo_confirm: "Удалить группу «#{group.name}»? Записи останутся без группы, подгруппы переместятся на верхний уровень." } do %>
+        <i class="bi bi-trash"></i>
+      <% end %>
+    </div>
+  </div>
+  <!-- Тело: сначала подгруппы (по алфавиту), затем прямые записи. -->
+  <div class="collapse show ba-node-body" id="pg-body-<%= group.id %>">
+    <% if children.any? %>
+      <div class="ba-tree-children">
+        <% children.each do |child| %>
+          <%= render "shared/project_group_node", group: child, kind: kind, groups_by_id: groups_by_id, items_by_group: items_by_group, group_totals: group_totals, row_partial: row_partial %>
+        <% end %>
+      </div>
+    <% end %>
+    <% items.each do |record| %>
+      <%= render row_partial, record: record, draggable: true %>
+    <% end %>
+    <% if children.empty? && items.empty? %>
+      <div class="ba-tree-row ba-empty-hint"><span>Пусто</span></div>
+    <% end %>
+  </div>
+</div>
+

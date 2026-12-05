@@ -67,4 +67,62 @@ class PlaybookAssemblerTest < ActiveSupport::TestCase
       ["only_b", "b"]
     ], PlaybookAssembler.variables_for(pb)
   end
+
+  test "variables_for: списки и хэши из vars: сохраняются структурированными" do
+    pb, linux = build_playbook("pb-struct-#{SecureRandom.hex(3)}")
+    p1 = Play.create!(name: "as-s1", os_type: "linux_hosts", content: <<~YAML)
+      ---
+      - name: S1
+        vars:
+          apt_direct_hosts:
+            - localhost
+            - 127.0.0.1
+          proxy_env_vars:
+            http_proxy: "http://proxy:3128"
+        tasks: []
+    YAML
+    linux.section_plays.create!(play: p1, position: 0)
+
+    assert_equal [
+      ["apt_direct_hosts", %w[localhost 127.0.0.1]],
+      ["proxy_env_vars", { "http_proxy" => "http://proxy:3128" }]
+    ], PlaybookAssembler.variables_for(pb)
+  end
+
+  test "assemble: include_section_play_ids оставляет только выбранные плеи" do
+    pb, linux, winbox = build_playbook("pb-filt-#{SecureRandom.hex(3)}")
+    p1 = Play.create!(name: "as-f1", os_type: "linux_hosts", content: "---\n- name: A\n  tasks:\n    - debug: { msg: a }\n")
+    p2 = Play.create!(name: "as-f2", os_type: "linux_hosts", content: "---\n- name: B\n  tasks:\n    - debug: { msg: b }\n")
+    p3 = Play.create!(name: "as-f3", os_type: "winbox", content: "---\n- name: C\n  tasks:\n    - debug: { msg: c }\n")
+    sp1 = linux.section_plays.create!(play: p1, position: 0)
+    linux.section_plays.create!(play: p2, position: 1)
+    winbox.section_plays.create!(play: p3, position: 0)
+
+    docs = YAML.safe_load(PlaybookAssembler.assemble(pb, include_section_play_ids: [sp1.id]))
+    assert_equal ["A"], docs.map { |d| d["name"] }
+    assert_equal ["linux_hosts"], docs.map { |d| d["hosts"] }
+  end
+
+  test "assemble: все плеи исключены — AssemblyError с понятным сообщением" do
+    pb, linux = build_playbook("pb-filt-empty-#{SecureRandom.hex(3)}")
+    p1 = Play.create!(name: "as-fe1", os_type: "linux_hosts", content: "---\n- name: A\n  tasks:\n    - debug: { msg: a }\n")
+    linux.section_plays.create!(play: p1, position: 0)
+
+    error = assert_raises(PlaybookAssembler::AssemblyError) do
+      PlaybookAssembler.assemble(pb, include_section_play_ids: [])
+    end
+    assert_match(/не осталось ни одного включённого/, error.message)
+  end
+
+  test "variables_for: учитывает только включённые плеи" do
+    pb, linux, winbox = build_playbook("pb-filt-vars-#{SecureRandom.hex(3)}")
+    p1 = Play.create!(name: "as-fv1", os_type: "linux_hosts", content: "---\n- name: V1\n  vars:\n    a_var: a\n  tasks: []\n")
+    p2 = Play.create!(name: "as-fv2", os_type: "winbox", content: "---\n- name: V2\n  vars:\n    b_var: b\n  tasks: []\n")
+    sp1 = linux.section_plays.create!(play: p1, position: 0)
+    winbox.section_plays.create!(play: p2, position: 0)
+
+    assert_equal [["a_var", "a"]], PlaybookAssembler.variables_for(pb, include_section_play_ids: [sp1.id])
+    # Без фильтра — обе переменные (совместимость).
+    assert_equal [["a_var", "a"], ["b_var", "b"]], PlaybookAssembler.variables_for(pb)
+  end
 end
