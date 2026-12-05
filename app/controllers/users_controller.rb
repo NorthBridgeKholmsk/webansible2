@@ -1,5 +1,5 @@
 class UsersController < ApplicationController
-  before_action :set_user, only: [:edit, :update, :destroy]
+  before_action :set_user, only: [:edit, :update, :destroy, :generate_api_key]
 
   def index
     @users = User.order(:login)
@@ -44,6 +44,21 @@ class UsersController < ApplicationController
     end
   end
 
+  # Генерация долгоживущего API-ключа — показывается пользователю один раз.
+  def generate_api_key
+    unless @user.api_enabled?
+      # JSON-запрос из формы редактирования — понятная ошибка вместо редиректа,
+      # за которым fetch ушёл бы в 406 UnknownFormat.
+      if request.format.json?
+        return render json: { error: "Сначала включите доступ к API и сохраните изменения" }, status: :conflict
+      end
+
+      return redirect_to edit_user_path(@user), alert: "Сначала включите доступ к API"
+    end
+
+    render json: { api_key: @user.generate_api_key! }
+  end
+
   private
 
   def set_user
@@ -51,6 +66,6 @@ class UsersController < ApplicationController
   end
 
   def user_params
-    params.require(:user).permit(:login, :password, :password_confirmation, :role, :active)
+    params.require(:user).permit(:login, :password, :password_confirmation, :role, :active, :api_enabled)
   end
 end
