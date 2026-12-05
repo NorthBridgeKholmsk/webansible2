@@ -108,7 +108,14 @@ class Run < ApplicationRecord
       self.status = STATUS_FAILED
       self.finished_at ||= Time.current
     end
-    save! if changed?
+    # Сохраняем через update_columns, а не save!: статус — синхронизация с
+    # состоянием на диске и не должна зависеть от валидации exactly_one_target.
+    # У старых запусков цель могла быть удалена (FK на plays нет, play_id
+    # остаётся «висячим»): save! кидал RecordInvalid и ронял GET /runs (422)
+    # для всей истории. Тот же приём, что в stop!.
+    # changes хранит пары [старое_значение, новое] — берём только новые.
+    sync = changes.slice("status", "exit_code", "finished_at", "started_at").transform_values(&:last)
+    update_columns(sync) unless sync.empty?
   end
 
   # Прерывание запуска: SIGTERM всей группе процессов (RunLauncher стартовал её

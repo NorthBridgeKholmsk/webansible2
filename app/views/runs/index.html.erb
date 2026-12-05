@@ -40,9 +40,12 @@
             <% if run.play %>
               <%= link_to run.play.name, play_path(run.play), class: "text-decoration-none" %>
               <span class="badge bg-secondary">плей</span>
-            <% else %>
+            <% elsif run.playbook %>
               <%= link_to run.playbook.name, playbook_path(run.playbook), class: "text-decoration-none" %>
               <span class="badge bg-info text-dark">плейбук</span>
+            <% else %>
+              <!-- Цель удалена из БД (у старых запусков play_id может быть висячим). -->
+              <span class="text-muted">цель удалена</span>
             <% end %>
           </td>
           <td><%= Array(run.hosts_snapshot).size %></td>

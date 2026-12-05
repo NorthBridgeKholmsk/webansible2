@@ -102,6 +102,25 @@ class RunsHistoryTest < ActionDispatch::IntegrationTest
     refute_includes response.body, run_show_path(failed_run)
   end
 
+  test "запуск с удалённой целью не роняет историю и страницу запуска" do
+    login_as_admin
+    # Висячий play_id: плей удалён, а запись запуска осталась (FK на plays нет).
+    orphan = Run.new(status: Run::STATUS_RUNNING, play_id: 999_999)
+    orphan.save(validate: false)
+
+    get run_history_path
+    assert_response :success
+    assert_includes response.body, "цель удалена"
+
+    # refresh_status! доводит такой запуск до failed через update_columns —
+    # без валидации exactly_one_target (раньше save! кидал RecordInvalid → 422).
+    assert_equal Run::STATUS_FAILED, orphan.reload.status
+
+    get run_show_path(orphan)
+    assert_response :success
+    assert_includes response.body, "удалена"
+  end
+
   test "без авторизации — редирект на логин" do
     get run_history_path
     assert_response :redirect
