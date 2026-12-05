@@ -38,4 +38,50 @@ module ApplicationHelper
     return "" if value.blank?
     ZabbixOption.options_for(category).to_h.invert[value] || value
   end
+
+  # Значение переменной запуска — структура (список/хэш из vars: плея)? Такие
+  # значения в форме показываем read-only с предпросмотром, а саму структуру несём
+  # в скрытом поле raw_value как JSON (декодирует RunVariables.from_form).
+  def variable_structured?(value)
+    value.is_a?(Array) || value.is_a?(Hash)
+  end
+
+  # Опции селекторов «Плей»/«Плейбук» на странице запуска с не выбираемыми группами:
+  # группы образуют дерево <optgroup> (подгруппы вложены в родительскую), безгрупповые —
+  # в секцию «Без группы». Заголовки optgroup выбрать нельзя (только записи).
+  def grouped_select_options(items, groups, selected_id)
+    by_group = items.group_by(&:project_group_id)
+    html = ActiveSupport::SafeBuffer.new
+    render_level = lambda do |parent_id|
+      level = ActiveSupport::SafeBuffer.new
+      groups.to_a.select { |g| g.parent_id == parent_id }.sort_by(&:name).each do |g|
+        sub_items = by_group[g.id] || []
+        nested = render_level.call(g.id)
+        next if sub_items.empty? && nested.empty?
+
+        inner = ActiveSupport::SafeBuffer.new
+        inner << options_for_select(sub_items.map { |i| [i.name, i.id] }, selected_id)
+        inner << nested
+        level << content_tag(:optgroup, inner, label: g.name)
+      end
+      level
+    end
+    html << render_level.call(nil)
+    if (rest = by_group[nil]).present?
+      html << content_tag(:optgroup, options_for_select(rest.map { |i| [i.name, i.id] }, selected_id), label: "Без группы")
+    end
+    html
+  end
+
+  # Человекочитаемый предпросмотр структуры для поля формы: список скаляров —
+  # "a, b", сложное (вложенные списки/хэши) — компактный JSON.
+  def variable_preview(value)
+    return value.to_s unless variable_structured?(value)
+
+    if value.is_a?(Array) && value.all? { |v| v.is_a?(String) || v.is_a?(Numeric) }
+      value.join(", ")
+    else
+      JSON.generate(value)
+    end
+  end
 end

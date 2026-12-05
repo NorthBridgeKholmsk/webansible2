@@ -8,8 +8,9 @@
 # Правила:
 # - несколько блоков в файле — vars: каждого объединяются по порядку сверху вниз;
 #   при дубликате имени побеждает первое вхождение (верх файла);
-# - значения приводятся к строке как есть, включая шаблоны «{{ ... }}»;
-#   nil -> "", число/булево -> to_s;
+# - скалярные значения приводятся к строке как есть, включая шаблоны
+#   «{{ ... }}» (nil -> "", число/булево -> to_s); массивы и хэши сохраняются
+#   структурированными — иначе value.to_s превратит список в '["a", "b"]';
 # - битый YAML или отсутствие блоков — результат с ошибкой (ok? == false),
 #   исключений наружу не бросаем.
 class PlayVariableParser
@@ -65,10 +66,22 @@ class PlayVariableParser
         name_s = name.to_s.strip
         next if name_s.empty? || seen[name_s]
         seen[name_s] = true
-        variables << [name_s, value.nil? ? "" : value.to_s]
+        variables << [name_s, coerce_value(value)]
       end
     end
     ParseResult.new(variables)
+  end
+
+  # Приведение значения переменной к форме, пригодной для формы запуска и YAML:
+  # скаляр -> строка (шаблоны «{{ ... }}» как есть, nil -> ""), массив/хэш — без
+  # изменений. value.to_s превратил бы список в '["a", "b"]', и Ansible получил
+  # бы строку вместо списка (структуру обратно декодирует RunVariables#decode_raw).
+  def self.coerce_value(value)
+    return "" if value.nil?
+
+    return value if value.is_a?(Array) || value.is_a?(Hash)
+
+    value.to_s
   end
 
   # Разбивает YAML-поток на тексты отдельных документов по маркерам «---»

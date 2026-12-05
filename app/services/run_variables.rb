@@ -41,10 +41,19 @@ class RunVariables
 
       attrs = pair.to_h
       name = (attrs[:name] || attrs["name"]).to_s.strip
+      raw_value = (attrs[:raw_value] || attrs["raw_value"]).to_s
       value = (attrs[:value] || attrs["value"]).to_s
-      next if name.empty? || value.strip.empty?
+      next if name.empty?
 
-      result[name] = value
+      # Структурные значения (списки/хэши из vars: плея) приходят в скрытом поле
+      # raw_value как JSON — возвращаем их структурой, чтобы в YAML они были
+      # настоящими списками, а не строкой '["a", "b"]'.
+      if raw_value.present?
+        result[name] = decode_raw(raw_value, value)
+      else
+        next if value.strip.empty? # «пусто = не задано» — только для скаляров
+        result[name] = value
+      end
     end
     result
   end
@@ -68,6 +77,17 @@ class RunVariables
         target[name.to_s] = value.to_s
       end
       target
+    end
+
+    # Значение из скрытого поля raw_value как структура (JSON-массив/объект);
+    # битый JSON или скаляр — исходное строковое значение.
+    def decode_raw(raw_value, fallback)
+      parsed = JSON.parse(raw_value)
+      return parsed if parsed.is_a?(Array) || parsed.is_a?(Hash)
+
+      fallback
+    rescue JSON::ParserError
+      fallback
     end
   end
 end

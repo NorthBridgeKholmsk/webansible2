@@ -104,6 +104,35 @@ class PlayVariableParserTest < ActiveSupport::TestCase
     assert_equal [["number", "123"], ["flag", "true"], ["nothing", ""]], result.variables
   end
 
+  test "keeps array and hash values structured (not stringified)" do
+    result = parse(<<~YAML)
+      ---
+      - name: Play
+        hosts: all
+        vars:
+          apt_direct_hosts:
+            - localhost
+            - 127.0.0.1
+          proxy_env_vars:
+            http_proxy: "http://proxy:3128"
+            no_proxy: "localhost"
+    YAML
+
+    assert result.ok?
+    assert_equal [
+      ["apt_direct_hosts", %w[localhost 127.0.0.1]],
+      ["proxy_env_vars", { "http_proxy" => "http://proxy:3128", "no_proxy" => "localhost" }]
+    ], result.variables
+  end
+
+  test "coerce_value: скаляр -> строка, массив/хэш без изменений, nil -> пустая строка" do
+    assert_equal "", PlayVariableParser.coerce_value(nil)
+    assert_equal "123", PlayVariableParser.coerce_value(123)
+    assert_equal "true", PlayVariableParser.coerce_value(true)
+    assert_equal %w[a b], PlayVariableParser.coerce_value(%w[a b])
+    assert_equal({ "k" => 1 }, PlayVariableParser.coerce_value("k" => 1))
+  end
+
   test "play without vars block returns ok with empty list" do
     result = parse("---\n- name: Play\n  hosts: all\n  tasks:\n    - command: echo hi\n")
 

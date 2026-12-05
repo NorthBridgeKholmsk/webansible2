@@ -86,4 +86,28 @@ class RunVariablesTest < ActiveSupport::TestCase
 
     assert_equal({}, RunVariables.from_form(ActionController::Parameters.new(variables: {})))
   end
+
+  test "from_form декодирует структуру из скрытого поля raw_value (JSON)" do
+    params = {
+      variables: {
+        "0" => { name: "apt_direct_hosts", value: "localhost, 127.0.0.1", raw_value: %w[localhost 127.0.0.1].to_json },
+        "1" => { name: "proxy_env_vars", value: "{...}", raw_value: { "http_proxy" => "http://p:3128" }.to_json },
+        "2" => { name: "plain", value: "scalar" } # без raw_value — строка как есть
+      }
+    }
+    result = RunVariables.from_form(params)
+    assert_equal %w[localhost 127.0.0.1], result["apt_direct_hosts"]
+    assert_equal({ "http_proxy" => "http://p:3128" }, result["proxy_env_vars"])
+    assert_equal "scalar", result["plain"]
+  end
+
+  test "from_form: битый JSON в raw_value не ломает значение (фолбэк на строку)" do
+    params = { variables: { "0" => { name: "x", value: "fallback", raw_value: "{not json" } } }
+    assert_equal({ "x" => "fallback" }, RunVariables.from_form(params))
+  end
+
+  test "from_form: пустой массив в raw_value сохраняется (не пропускается как пустое)" do
+    params = { variables: { "0" => { name: "empty_list", value: "", raw_value: "[]" } } }
+    assert_equal({ "empty_list" => [] }, RunVariables.from_form(params))
+  end
 end
