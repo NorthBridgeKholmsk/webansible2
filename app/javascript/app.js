@@ -59,6 +59,7 @@
       function onToggleTheme() {
         var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
         setTheme(next);
+        applyPlayEditorTheme(); // перекрасить CodeMirror без перезагрузки
         localStorage.setItem(THEME_KEY, next);
         setServerTheme(next);
       }
@@ -86,28 +87,43 @@
     toggle.addEventListener("click", onToggle);
   }
   function initSubmenu() {
-    document.querySelectorAll(".nav-group").forEach(function (group) {
+    // Аккордеон: одновременно раскрыта максимум одна группа.
+    var groups = Array.prototype.slice.call(document.querySelectorAll(".nav-group"));
+    var openKey = "webansible-group-open";
+    function setOpen(group) {
+      groups.forEach(function (g) { g.classList.toggle("open", g === group); });
+      if (group) { localStorage.setItem(openKey, group.getAttribute("data-group") || ""); }
+      else { localStorage.removeItem(openKey); }
+    }
+    // Начальное состояние: группа с активной ссылкой в приоритете, иначе — последняя раскрытая из хранилища.
+    var initial = null;
+    groups.forEach(function (g) { if (!initial && g.querySelector(".nav-link.active")) { initial = g; } });
+    if (!initial) {
+      var saved = localStorage.getItem(openKey);
+      groups.forEach(function (g) {
+        if (!initial && saved && g.getAttribute("data-group") === saved) { initial = g; }
+      });
+    }
+    // Чистим устаревшие погрупповые ключи.
+    groups.forEach(function (g) { localStorage.removeItem("webansible-group-" + (g.getAttribute("data-group") || "x")); });
+    if (initial) { setOpen(initial); } else { localStorage.removeItem(openKey); }
+    groups.forEach(function (group) {
       var title = group.querySelector(".nav-group-title");
-      var key = "webansible-group-" + (group.getAttribute("data-group") || "x");
-      if (localStorage.getItem(key) === "open") { group.classList.add("open"); }
-      if (group.querySelector(".nav-link.active")) { group.classList.add("open"); }
-      if (title) {
-        function open(e) {
-          e.preventDefault();
-          var willOpen = !group.classList.contains("open");
-          group.classList.toggle("open", willOpen);
-          localStorage.setItem(key, willOpen ? "open" : "closed");
-        }
-        function onKey(e) {
-          if (e.key === "Enter" || e.key === " ") { open(e); }
-        }
-        if (group.__baOpen) { title.removeEventListener("click", group.__baOpen); }
-        if (group.__baKey) { title.removeEventListener("keydown", group.__baKey); }
-        group.__baOpen = open;
-        group.__baKey = onKey;
-        title.addEventListener("click", open);
-        title.addEventListener("keydown", onKey);
+      if (!title) return;
+      function open(e) {
+        e.preventDefault();
+        // Клик по раскрытой группе сворачивает её — тогда ничего не раскрыто.
+        setOpen(group.classList.contains("open") ? null : group);
       }
+      function onKey(e) {
+        if (e.key === "Enter" || e.key === " ") { open(e); }
+      }
+      if (group.__baOpen) { title.removeEventListener("click", group.__baOpen); }
+      if (group.__baKey) { title.removeEventListener("keydown", group.__baKey); }
+      group.__baOpen = open;
+      group.__baKey = onKey;
+      title.addEventListener("click", open);
+      title.addEventListener("keydown", onKey);
     });
   }
   function updateSelection(table) {
@@ -428,8 +444,89 @@
     var countEl = document.getElementById("run-selected-count");
     var selectAll = document.getElementById("run-select-all");
     var summaryEl = document.getElementById("run-playbook-summary");
+    var step1Error = document.getElementById("run-step1-error");
+
+    // --- Навигация мастера: три шага, кнопки «Назад»/«Далее» внизу.
+    // Все поля всех шагов остаются в одной форме (скрытые панели тоже сабмитятся),
+    // поэтому переключение шагов ничего не теряет; на последнем — сабмит по «Запуск».
+    var stepEls = [1, 2, 3].map(function (n) { return document.getElementById("run-step-" + n); });
+    var badgeEls = Array.prototype.slice.call(document.querySelectorAll("[data-step-badge]"));
+    var prevBtn = document.getElementById("run-prev");
+    var nextBtn = document.getElementById("run-next");
+    var submitBtn = document.getElementById("run-submit");
+    var wizardEl = document.getElementById("run-wizard");
+    var currentStep = 1;
+
+    function showStep(n) {
+      currentStep = n;
+      stepEls.forEach(function (el, i) { if (el) el.classList.toggle("d-none", i + 1 !== n); });
+      badgeEls.forEach(function (b) {
+        var active = Number(b.dataset.stepBadge) === n;
+        b.classList.toggle("text-bg-primary", active);
+        b.classList.toggle("text-bg-light", !active);
+      });
+      if (prevBtn) prevBtn.classList.toggle("d-none", n === 1);
+      if (nextBtn) nextBtn.classList.toggle("d-none", n === 3);
+      if (submitBtn) submitBtn.classList.toggle("d-none", n !== 3);
+    }
+
+    // Валидация шага 1 перед «Далее»: объект выбран, для плейбука — ≥1 отмеченный плей.
+    function step1Valid() {
+      var hasTarget = (select && select.value) || (pbSelect && pbSelect.value);
+      if (!hasTarget) return "Выберите плей или плейбук.";
+      if (pbSelect && pbSelect.value) {
+        var checked = document.querySelectorAll("#run-plays-container .run-play-checkbox:checked").length;
+        if (!checked) return "Отметьте хотя бы один плей плейбука.";
+      }
+      return null;
+    }
+
+    function showStep1Error(msg) {
+      if (!step1Error) return;
+      step1Error.textContent = msg || "";
+      step1Error.classList.toggle("d-none", !msg);
+    }
+
+    // При ошибке сервера (422) сразу открываем шаг, к которому относится ошибка.
+    var initialStep = 1;
+    if (wizardEl && wizardEl.dataset.errorStep) {
+      var s = parseInt(wizardEl.dataset.errorStep, 10);
+      if (!isNaN(s)) initialStep = Math.min(3, Math.max(1, s));
+    }
+    showStep(initialStep);
+
+    if (nextBtn && !nextBtn.__baRunNext) {
+      nextBtn.__baRunNext = true;
+      nextBtn.addEventListener("click", function () {
+        if (currentStep === 1) {
+          var err = step1Valid();
+          showStep1Error(err);
+          if (err) return;
+        }
+        showStep(currentStep + 1);
+      });
+    }
+    if (prevBtn && !prevBtn.__baRunPrev) {
+      prevBtn.__baRunPrev = true;
+      prevBtn.addEventListener("click", function () { showStep(Math.max(1, currentStep - 1)); });
+    }
 
     // --- Переменные из плея (fetch при смене выбора) ---
+    // Структурное значение переменной (список/объект из vars: плея)?
+    function isStructuredValue(value) {
+      return Array.isArray(value) || (value !== null && typeof value === "object");
+    }
+
+    // Читаемый предпросмотр структуры для поля формы: список скаляров — "a, b",
+    // сложное (вложенные списки/объекты) — компактный JSON.
+    function variablePreview(value) {
+      if (Array.isArray(value)) {
+        var scalars = value.every(function (v) { return typeof v === "string" || typeof v === "number"; });
+        return scalars ? value.join(", ") : JSON.stringify(value);
+      }
+      return JSON.stringify(value);
+    }
+
     function buildVariableRow(idx, name, value) {
       var row = document.createElement("div");
       row.className = "variable-row mb-2 row g-2";
@@ -448,9 +545,22 @@
       valueInput.className = "form-control";
       valueInput.placeholder = "Значение";
       valueInput.name = "variables[" + idx + "][value]";
-      valueInput.value = (value === null || value === undefined) ? "" : String(value);
+      if (isStructuredValue(value)) {
+        // Структура: показываем read-only предпросмотр, а саму структуру несём в
+        // скрытом поле raw_value (JSON) — сервер декодирует её в настоящий список.
+        valueInput.value = variablePreview(value);
+        valueInput.readOnly = true;
+        var rawInput = document.createElement("input");
+        rawInput.type = "hidden";
+        rawInput.name = "variables[" + idx + "][raw_value]";
+        rawInput.value = JSON.stringify(value);
+        c2.appendChild(valueInput);
+        c2.appendChild(rawInput);
+      } else {
+        valueInput.value = (value === null || value === undefined) ? "" : String(value);
+        c2.appendChild(valueInput);
+      }
       c1.appendChild(nameInput);
-      c2.appendChild(valueInput);
       row.appendChild(c1);
       row.appendChild(c2);
       return row;
@@ -462,36 +572,112 @@
       hint.style.display = "";
     }
 
-    // Сводка ветвлений плейбука (бейджи в #run-playbook-summary).
-    function clearSummary() {
+    // Чеклист плеев плейбука в #run-playbook-summary. Снятие галки = исключить
+    // плей из запуска; скрытое sentinel-поле отличает «сняты все» от «нет чеклиста».
+    function clearPlaysChecklist() {
       if (!summaryEl) return;
       summaryEl.innerHTML = "";
     }
 
-    function renderSummary(sections) {
+    function renderPlaysChecklist(sections) {
       if (!summaryEl || !Array.isArray(sections) || sections.length === 0) return;
       var label = document.createElement("label");
       label.className = "form-label mb-1";
-      label.textContent = "Ветвления плейбука";
+      label.textContent = "Плеи плейбука (снимите галку, чтобы исключить из запуска)";
       summaryEl.appendChild(label);
+
+      var box = document.createElement("div");
+      box.id = "run-plays-container";
+      var sentinel = document.createElement("input");
+      sentinel.type = "hidden";
+      sentinel.name = "included_section_play_ids[]";
+      sentinel.value = "";
+      box.appendChild(sentinel);
+
       sections.forEach(function (s) {
-        var badge = document.createElement("span");
-        badge.className = "badge bg-secondary me-1";
-        badge.textContent = s.label + ": " + s.plays;
-        summaryEl.appendChild(badge);
+        if (!Array.isArray(s.items) || s.items.length === 0) return;
+        var group = document.createElement("div");
+        group.className = "mb-2";
+        var gtitle = document.createElement("div");
+        gtitle.className = "fw-semibold small text-muted mb-1";
+        gtitle.textContent = s.label;
+        group.appendChild(gtitle);
+        var inner = document.createElement("div");
+        inner.className = "border rounded p-2";
+        inner.style.maxHeight = "200px";
+        inner.style.overflowY = "auto";
+        s.items.forEach(function (item) {
+          var wrap = document.createElement("div");
+          wrap.className = "form-check";
+          var cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = true;
+          cb.value = String(item.id);
+          cb.name = "included_section_play_ids[]";
+          cb.id = "run-sp-" + item.id;
+          cb.className = "form-check-input run-play-checkbox";
+          var lab = document.createElement("label");
+          lab.htmlFor = cb.id;
+          lab.className = "form-check-label mb-0";
+          lab.textContent = item.name || ("плей #" + item.id);
+          wrap.appendChild(cb);
+          wrap.appendChild(lab);
+          inner.appendChild(wrap);
+        });
+        group.appendChild(inner);
+        box.appendChild(group);
+      });
+      summaryEl.appendChild(box);
+    }
+
+    // Сколько строк переменных пришло с сервера; остальные — добавленные вручную.
+    var parsedRowCount = 0;
+
+    function reindexRow(row, idx) {
+      Array.prototype.forEach.call(row.querySelectorAll("[name]"), function (el) {
+        el.name = el.name.replace(/\[\d+\]/, "[" + idx + "]");
       });
     }
 
-    // target: null | { type: "play"|"playbook", id }. Для плея эндпоинт отдаёт
-    // массив переменных, для плейбука — объект { variables, sections }.
-    function loadVariables(target) {
+    // Пересобираем строки переменных по новому списку, сохраняя пользовательские.
+    function rebuildVariableRows(variables) {
+      if (!container) return;
+      var rows = Array.prototype.slice.call(container.querySelectorAll(".variable-row"));
+      var userRows = rows.slice(parsedRowCount);
       container.innerHTML = "";
-      clearSummary();
-      if (!target || !target.id) { showHint(); return; }
-      var param = (target.type === "playbook") ? "playbook_id=" : "play_id=";
-      fetch("/run/variables?" + param + encodeURIComponent(target.id), {
-        headers: { Accept: "application/json" }
-      })
+      variables.forEach(function (v, i) { container.appendChild(buildVariableRow(i, v.name, v.value)); });
+      userRows.forEach(function (row, k) {
+        reindexRow(row, variables.length + k);
+        container.appendChild(row);
+      });
+      parsedRowCount = variables.length;
+    }
+
+    // Текущий выбор галок чеклиста (массив id) или null, если чеклиста нет.
+    function currentIncludedIds() {
+      var box = document.getElementById("run-plays-container");
+      if (!box) return null;
+      var ids = [];
+      Array.prototype.forEach.call(box.querySelectorAll(".run-play-checkbox:checked"), function (cb) {
+        ids.push(cb.value);
+      });
+      return ids;
+    }
+
+    // Глубокая ссылка ?playbook_id=N: сервер уже отрисовал чеклист и строки
+    // переменных — считаем их распарсенными, чтобы toggle не дублировал.
+    if (pbSelect && pbSelect.value && container) {
+      parsedRowCount = container.querySelectorAll(".variable-row").length;
+    }
+
+    // Загрузка переменных плея (эндпоинт отдаёт массив). Чеклист не нужен.
+    function loadPlayVariables(playId) {
+      clearPlaysChecklist();
+      parsedRowCount = 0;
+      if (!container) return;
+      container.innerHTML = "";
+      if (!playId) { showHint(); return; }
+      fetch("/run/variables?play_id=" + encodeURIComponent(playId), { headers: { Accept: "application/json" } })
         .then(function (res) {
           return res.json().catch(function () { return {}; }).then(function (data) {
             return { ok: res.ok, data: data };
@@ -508,8 +694,39 @@
             return;
           }
           hint.style.display = "none";
-          data.variables.forEach(function (v, i) { container.appendChild(buildVariableRow(i, v.name, v.value)); });
-          renderSummary(data.sections);
+          rebuildVariableRows(data.variables);
+        })
+        .catch(function () { showHint("Не удалось загрузить переменные"); });
+    }
+
+    // Переменные плейбука по включённым плеям. includedIds: null → все (выбор),
+    // массив → текущий выбор галок (toggle). renderChecklist — пересобрать чеклист.
+    function fetchPbVariables(playbookId, includedIds, renderChecklist) {
+      var url = "/run/variables?playbook_id=" + encodeURIComponent(playbookId);
+      if (Array.isArray(includedIds)) {
+        url += "&" + includedIds.map(function (id) {
+          return "included_section_play_ids[]=" + encodeURIComponent(id);
+        }).join("&");
+      }
+      fetch(url, { headers: { Accept: "application/json" } })
+        .then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (data) {
+            return { ok: res.ok, data: data };
+          });
+        })
+        .then(function (result) {
+          if (!result.ok || result.data === null || result.data === undefined) {
+            showHint((result.data && result.data.error) ? result.data.error : "Не удалось загрузить переменные");
+            return;
+          }
+          var data = Array.isArray(result.data) ? { variables: result.data } : result.data;
+          if (!Array.isArray(data.variables)) {
+            showHint(data.error || "Не удалось загрузить переменные");
+            return;
+          }
+          hint.style.display = "none";
+          if (renderChecklist && Array.isArray(data.sections)) renderPlaysChecklist(data.sections);
+          rebuildVariableRows(data.variables);
         })
         .catch(function () { showHint("Не удалось загрузить переменные"); });
     }
@@ -518,7 +735,26 @@
     function onTargetChange(changedEl) {
       var other = (changedEl === select) ? pbSelect : select;
       if (other && other.value !== "") { other.value = ""; }
-      loadVariables({ type: (changedEl === select) ? "play" : "playbook", id: changedEl.value });
+      showStep1Error(null); // объект выбран — сбрасываем ошибку валидации шага 1
+      if (changedEl === select) {
+        loadPlayVariables(select.value);
+      } else {
+        parsedRowCount = 0;
+        if (container) container.innerHTML = "";
+        fetchPbVariables(pbSelect.value, null, true); // все плеи включены
+      }
+    }
+
+    // Смена галки чеклиста: пересчитываем переменные только по включённым плеям.
+    if (summaryEl && !summaryEl.__baRunPlays) {
+      summaryEl.__baRunPlays = true;
+      summaryEl.addEventListener("change", function (e) {
+        var t = e.target;
+        if (!t || !t.classList || !t.classList.contains("run-play-checkbox")) return;
+        if (!pbSelect || !pbSelect.value) return;
+        if (t.checked) showStep1Error(null); // плей отмечен — сбрасываем ошибку шага 1
+        fetchPbVariables(pbSelect.value, currentIncludedIds(), false);
+      });
     }
 
     if (select && !select.__baRunSelect) {
@@ -630,6 +866,7 @@
       }
 
       updateSelectedCount();
+      syncSelectAll(); // отразить восстановленный выбор хостов (после 422) в «выбрать все видимые»
     }
   }
 
@@ -656,6 +893,19 @@
 
     stopOutputPolling();
 
+    // «Прервать»: подтверждение перед POST (задачи, уже идущие на хостах, могут
+    // остановиться некорректно — ansible не умеет откат). .submit() повторно
+    // submit-событие не вызывает.
+    var cancelForm = document.getElementById("run-cancel-form");
+    if (cancelForm && !cancelForm.__baCancelBound) {
+      cancelForm.__baCancelBound = true;
+      cancelForm.addEventListener("submit", function (e) {
+        e.preventDefault();
+        if (!confirm("Прервать запуск? Задачи, уже выполняющиеся на хостах, могут остановиться некорректно.")) return;
+        cancelForm.submit();
+      });
+    }
+
     var runId = pre.getAttribute("data-run-id");
     var badge = document.getElementById("run-status-badge");
     var exitCodeEl = document.getElementById("run-exit-code-value");
@@ -667,8 +917,13 @@
       pending:   { label: "Ожидает", cls: "bg-secondary" },
       running:   { label: "Выполняется", cls: "bg-primary" },
       succeeded: { label: "Завершён успешно", cls: "bg-success" },
-      failed:    { label: "Ошибка", cls: "bg-danger" }
+      failed:    { label: "Ошибка", cls: "bg-danger" },
+      cancelled: { label: "Прерван", cls: "bg-warning text-dark" }
     };
+
+    // Терминальные статусы: при них поллинг останавливается (как на сервере —
+    // Run::TERMINAL_STATUSES).
+    var TERMINAL_RUN_STATUSES = ["succeeded", "failed", "cancelled"];
 
     function isNearBottom() {
       return pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 40;
@@ -702,7 +957,7 @@
 
           applyStatus(data.status, data.exit_code);
 
-          if (data.status === "succeeded" || data.status === "failed") {
+          if (TERMINAL_RUN_STATUSES.indexOf(data.status) !== -1) {
             var tail = decoder.decode(); // сбрасываем буфер стримингового декодера
             if (tail) { pre.textContent += tail; }
             stopped = true;
@@ -1010,6 +1265,339 @@
     container.querySelectorAll(".playbook-section").forEach(renumber);
   }
 
+  // ===== Дерево списков плеев/плейбуков: drag&drop записей между группами =====
+  // Обработчики делегированы на document, поэтому переживают turbo-stream-замену
+  // контейнера дерева (после каждого перенода DOM пересоздаётся).
+  var treeDndBound = false;
+  function bindTreeDnd() {
+    if (treeDndBound) return;
+    treeDndBound = true;
+
+    function clearMarks() {
+      document.querySelectorAll(".ba-drop-hover").forEach(function (el) { el.classList.remove("ba-drop-hover"); });
+    }
+
+    // Дерево и узел-группа под курсором: {tree, node} — node может быть null
+    // (сброс в «без группы»). Вне дерева возвращает null.
+    function treeTarget(target) {
+      if (!target || !target.closest) return null;
+      var tree = target.closest(".ba-tree");
+      if (!tree) return null;
+      return { tree: tree, node: target.closest(".ba-tree-node") };
+    }
+
+    // Автоскролл дерева во время перетаскивания. Браузер сам не скроллит вложенные
+    // контейнеры при HTML5 DnD, поэтому у краёв .ba-tree прокручиваем его вручную:
+    // пока последняя точка указателя в «горячей» зоне (HOT px от края) — двигаем
+    // scrollTop, скорость растёт к краю. Тикаем интервалом, а не по dragover: при
+    // неподвижном курсоре drag-события не приходят, и список должен продолжать
+    // скроллиться, пока нужная группа не окажется под указателем.
+    var HOT = 48;
+    var dragTree = null;      // дерево, в котором идёт перенос
+    var lastDragOver = null;  // последние координаты указателя ({x, y})
+    var autoScrollTimer = null;
+
+    function autoScrollTick() {
+      if (!window.__treeDragId || !dragTree || !lastDragOver || !dragTree.isConnected) return;
+      var r = dragTree.getBoundingClientRect();
+      // Указатель за пределами дерева (с запасом на горячую зону) — не скроллим.
+      if (lastDragOver.x < r.left - HOT || lastDragOver.x > r.right + HOT ||
+          lastDragOver.y < r.top - HOT || lastDragOver.y > r.bottom + HOT) return;
+      var step = 0;
+      if (lastDragOver.y < r.top + HOT) {
+        step = -(6 + 30 * (1 - Math.max(0, lastDragOver.y - r.top) / HOT));
+      } else if (lastDragOver.y > r.bottom - HOT) {
+        step = 6 + 30 * (1 - Math.max(0, r.bottom - lastDragOver.y) / HOT);
+      }
+      if (step !== 0) { dragTree.scrollTop += step; }
+    }
+
+    function startAutoScroll() {
+      if (!autoScrollTimer) { autoScrollTimer = setInterval(autoScrollTick, 30); }
+    }
+
+    function stopAutoScroll() {
+      if (autoScrollTimer) { clearInterval(autoScrollTimer); autoScrollTimer = null; }
+      dragTree = null;
+      lastDragOver = null;
+    }
+
+    document.addEventListener("dragstart", function (e) {
+      var row = e.target && e.target.closest ? e.target.closest(".ba-record-row[draggable]") : null;
+      if (!row || !row.closest(".ba-tree")) return;
+      window.__treeDragId = row.dataset.recordId;
+      dragTree = row.closest(".ba-tree");
+      startAutoScroll();
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        try { e.dataTransfer.setData("text/plain", row.dataset.recordId); } catch (_) {}
+      }
+      // Класс ставим с задержкой, чтобы браузер успел снять «снимок» строки.
+      setTimeout(function () { row.classList.add("ba-dragging"); }, 0);
+    });
+
+    document.addEventListener("dragend", function (e) {
+      var row = e.target && e.target.closest ? e.target.closest(".ba-record-row") : null;
+      if (row) row.classList.remove("ba-dragging");
+      clearMarks();
+      stopAutoScroll();
+      window.__treeDragId = null;
+    });
+
+    document.addEventListener("dragover", function (e) {
+      if (!window.__treeDragId) return;
+      lastDragOver = { x: e.clientX, y: e.clientY }; // для автоскролла у краёв дерева
+      var t = treeTarget(e.target);
+      if (!t) return;
+      e.preventDefault(); // разрешить drop
+      if (e.dataTransfer) { e.dataTransfer.dropEffect = "move"; }
+      clearMarks();
+      if (t.node) {
+        t.node.querySelector(":scope > .ba-group-row").classList.add("ba-drop-hover");
+      } else {
+        t.tree.classList.add("ba-drop-hover");
+      }
+    });
+
+    document.addEventListener("drop", function (e) {
+      if (!window.__treeDragId) return;
+      var t = treeTarget(e.target);
+      if (!t) return;
+      e.preventDefault();
+      stopAutoScroll();
+      moveTreeRecord(t.tree, window.__treeDragId, t.node ? t.node.dataset.groupId : "");
+    });
+
+    // PATCH move_group → turbo-stream replace контейнера дерева.
+    function moveTreeRecord(tree, recordId, groupId) {
+      var id = window.__treeDragId;
+      window.__treeDragId = null;
+      clearMarks();
+      var kind;
+      if (tree.classList.contains("ba-tree--file")) { kind = "files"; }
+      else if (tree.classList.contains("ba-tree--playbook")) { kind = "playbooks"; }
+      else { kind = "plays"; }
+      var tokenEl = document.querySelector('meta[name="csrf-token"]');
+      var fd = new FormData();
+      fd.append("project_group_id", groupId || "");
+      fetch(kind + "/" + recordId + "/move_group", {
+        method: "PATCH",
+        body: fd,
+        credentials: "same-origin",
+        headers: tokenEl ? { "X-CSRF-Token": tokenEl.content } : {}
+      }).then(function (r) {
+        if (!r.ok) throw new Error("move_group failed: " + r.status);
+        return r.text();
+      }).then(function (html) {
+        var doc = new DOMParser().parseFromString(html, "text/html");
+        doc.querySelectorAll('turbo-stream[action="replace"]').forEach(function (s) {
+          var el = document.getElementById(s.getAttribute("target"));
+          var tpl = s.querySelector("template");
+          if (el && tpl) { el.outerHTML = tpl.innerHTML; }
+        });
+      }).catch(function () {
+        window.location.reload(); // при ошибке — обычная перезагрузка списка
+      });
+    }
+  }
+
+  // ===== Дерево списков: сворачивание узлов групп и инлайн-форм =====
+  // Триггеры несут data-ba-collapse="#target". Переключаем .show сами, а не через
+  // bootstrap.bundle.js: если бандл по какой-то причине не загрузился/не отработал
+  // (кэш, блокировщик), дерево всё равно сворачивается. Делегирование на document —
+  // переживает turbo-stream-замену дерева.
+  var treeCollapseBound = false;
+  function bindTreeCollapse() {
+    if (treeCollapseBound) return;
+    treeCollapseBound = true;
+
+    document.addEventListener("click", function (e) {
+      var trigger = e.target && e.target.closest ? e.target.closest("[data-ba-collapse]") : null;
+      if (!trigger) return;
+      var targetEl = document.querySelector(trigger.getAttribute("data-ba-collapse"));
+      if (!targetEl) return;
+      var show = !targetEl.classList.contains("show");
+      targetEl.classList.toggle("show", show);
+      trigger.classList.toggle("collapsed", !show);
+      if (trigger.hasAttribute("aria-expanded")) {
+        trigger.setAttribute("aria-expanded", show ? "true" : "false");
+      }
+    });
+  }
+
+  // ===== Диалог загрузки файла: автозаполнение «Имя в списке» из выбранного файла =====
+  // Модальное окно живёт на странице списка файлов; после drag&drop заменяется
+  // только #files-tree-wrap, поэтому простая привязка к id переживает turbo-stream.
+  function bindFileUploadName() {
+    var input = document.getElementById("file-upload-input");
+    if (!input || input.dataset.baBound) return;
+    input.dataset.baBound = "1";
+    input.addEventListener("change", function () {
+      var nameEl = document.getElementById("file-display-name");
+      if (nameEl && input.files.length > 0) { nameEl.value = input.files[0].name; }
+    });
+  }
+
+  // ===== Форма плея: вставка пути к файлу из модалки в textarea «Содержимое» =====
+  // Пункт списка несёт data-file-path, целевой textarea задаётся атрибутом
+  // data-insert-into на .modal. Делегирование на document — переживает замену DOM.
+  // ===== Форма плея: редактор YAML (CodeMirror) для textarea «Содержимое» =====
+  // Оригинальный textarea остаётся в DOM (скрыт, имя play[content] сохранено),
+  // поэтому обычная отправка формы работает без изменений; инстанс CodeMirror
+  // кладём на элемент (__baCm), чтобы вставка пути к файлу шла через редактор.
+  var playEditors = []; // инстансы CodeMirror плея (редактор и read-only просмотр)
+  function playEditorTheme() {
+    return document.documentElement.getAttribute("data-theme") === "dark" ? "material-darker" : "default";
+  }
+  function initPlayContentEditor() {
+    var ta = document.getElementById("play_content");
+    if (!ta || ta.dataset.baCm) return;
+    if (typeof CodeMirror === "undefined") return; // деградация до обычного textarea
+    ta.dataset.baCm = "1";
+    var wrap = document.createElement("div");
+    ta.parentNode.insertBefore(wrap, ta);
+    ta.style.display = "none";
+    var cm = CodeMirror(wrap, {
+      value: ta.value,
+      mode: "yaml",
+      lineNumbers: true,
+      indentUnit: 2,
+      tabSize: 2,
+      theme: playEditorTheme()
+    });
+    ta.__baCm = cm; // чтобы вставка пути к файлу шла через редактор
+    cm.on("change", function () { ta.value = cm.getValue(); });
+    playEditors.push(cm);
+  }
+  // Страница просмотра плея: read-only подсветка содержимого из <pre>.
+  function initPlayContentView() {
+    var el = document.getElementById("play_content_view");
+    if (!el || el.dataset.baCm) return;
+    if (typeof CodeMirror === "undefined") return; // деградация до обычного <pre>
+    el.dataset.baCm = "1";
+    var wrap = document.createElement("div");
+    el.parentNode.insertBefore(wrap, el);
+    el.style.display = "none";
+    playEditors.push(CodeMirror(wrap, {
+      value: el.textContent,
+      mode: "yaml",
+      lineNumbers: true,
+      lineWrapping: true,
+      readOnly: true,
+      theme: playEditorTheme()
+    }));
+  }
+  // Переключение темы «на лету» — перекрашиваем редакторы без перезагрузки.
+  function applyPlayEditorTheme() {
+    playEditors.forEach(function (cm) { cm.setOption("theme", playEditorTheme()); });
+  }
+
+  var filePickerInsertBound = false;
+  function bindFilePickerInsert() {
+    if (filePickerInsertBound) return;
+    filePickerInsertBound = true;
+    document.addEventListener("click", function (e) {
+      var item = e.target && e.target.closest ? e.target.closest("[data-file-path]") : null;
+      if (!item) return;
+      var modalEl = item.closest(".modal");
+      var taId = modalEl && modalEl.getAttribute("data-insert-into");
+      var ta = taId && document.getElementById(taId);
+      if (!ta) return;
+      var text = item.getAttribute("data-file-path") || "";
+      var cm = ta.__baCm; // инстанс CodeMirror, если редактор инициализирован
+      if (cm) {
+        cm.replaceRange(text, cm.getCursor("start"), cm.getCursor("end"));
+        cm.focus();
+      } else {
+        var start = typeof ta.selectionStart === "number" ? ta.selectionStart : ta.value.length;
+        var end = typeof ta.selectionEnd === "number" ? ta.selectionEnd : start;
+        ta.value = ta.value.slice(0, start) + text + ta.value.slice(end);
+        ta.selectionStart = ta.selectionEnd = start + text.length;
+        ta.focus();
+      }
+      if (modalEl && typeof bootstrap !== "undefined") {
+        var modal = bootstrap.Modal.getInstance(modalEl);
+        if (modal) modal.hide();
+      }
+    });
+  }
+
+  // «Доступ к API» на страницах пользователя: показ/скрытие блока ключа,
+  // генерация через POST (JSON) и модалка с ключом (показывается один раз).
+  var apiKeyHandlerBound = false;
+  function initApiKeyForm() {
+    // Синхронизация видимости #api-key-block со свитчем (элементы есть только на страницах пользователей).
+    var apiSwitch = document.getElementById("user_api_enabled");
+    if (apiSwitch && !apiSwitch.__baApiSynced) {
+      apiSwitch.__baApiSynced = true;
+      var keyBlock = document.getElementById("api-key-block");
+      function syncApiKeyBlock() {
+        if (keyBlock) keyBlock.style.display = apiSwitch.checked ? "" : "none";
+      }
+      apiSwitch.addEventListener("change", syncApiKeyBlock);
+      syncApiKeyBlock();
+    }
+
+    // Генерация и копирование — один document-level listener (переживает переходы Turbo).
+    if (apiKeyHandlerBound) return;
+    apiKeyHandlerBound = true;
+    document.addEventListener("click", function (e) {
+      var genBtn = e.target && e.target.closest ? e.target.closest("[data-api-key-generate]") : null;
+      if (genBtn) { generateApiKey(genBtn); return; }
+      if (e.target && e.target.closest && e.target.closest("#api-key-copy")) copyApiKey();
+    });
+  }
+
+  function generateApiKey(btn) {
+    var url = btn.getAttribute("data-api-key-generate");
+    var tokenEl = document.querySelector('meta[name="csrf-token"]');
+    btn.disabled = true;
+    fetch(url, {
+      method: "POST",
+      headers: {
+        "X-CSRF-Token": tokenEl ? tokenEl.content : "",
+        "Accept": "application/json"
+      }
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          return { ok: res.ok, data: data };
+        });
+      })
+      .then(function (result) {
+        if (!result.ok || !result.data.api_key) {
+          alert(result.data.error || "Не удалось сгенерировать API-ключ");
+          btn.disabled = false;
+          return;
+        }
+        var input = document.getElementById("api-key-value");
+        if (input) input.value = result.data.api_key;
+        var modalEl = document.getElementById("api-key-modal");
+        if (modalEl && typeof bootstrap !== "undefined") {
+          var modal = bootstrap.Modal.getInstance(modalEl) || new bootstrap.Modal(modalEl);
+          modal.show();
+        }
+      })
+      .catch(function () {
+        alert("Ошибка сети при генерации API-ключа");
+        btn.disabled = false;
+      });
+  }
+
+  function copyApiKey() {
+    var input = document.getElementById("api-key-value");
+    if (!input) return;
+    function fallbackCopy() {
+      input.select();
+      try { document.execCommand("copy"); } catch (err) {}
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(input.value).catch(fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
+  }
+
   function init() {
     initTheme();
     initSidebar();
@@ -1021,6 +1609,13 @@
     bindRunForm();
     bindRunOutputPage();
     initPlaybookBuilder();
+    bindTreeDnd();
+    bindTreeCollapse();
+    bindFileUploadName();
+    bindFilePickerInsert();
+    initApiKeyForm();
+    initPlayContentEditor();
+    initPlayContentView();
   }
   onTurboLoad(init);
   window.WebAnsible = { openForm: openForm, showModal: showModal };

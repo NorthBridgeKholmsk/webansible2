@@ -10,7 +10,18 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.0].define(version: 2026_10_18_000000) do
+ActiveRecord::Schema[7.0].define(version: 2026_12_02_000001) do
+  create_table "api_tokens", force: :cascade do |t|
+    t.integer "user_id", null: false
+    t.string "token_digest", null: false
+    t.datetime "expires_at", null: false
+    t.datetime "last_used_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["token_digest"], name: "index_api_tokens_on_token_digest", unique: true
+    t.index ["user_id"], name: "index_api_tokens_on_user_id"
+  end
+
   create_table "common_variables", force: :cascade do |t|
     t.string "name", null: false
     t.text "value"
@@ -23,12 +34,14 @@ ActiveRecord::Schema[7.0].define(version: 2026_10_18_000000) do
   create_table "files", force: :cascade do |t|
     t.string "name", null: false
     t.string "path"
-    t.integer "organization_id"
     t.text "content"
     t.string "mime_type", default: "application/octet-stream"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["organization_id"], name: "index_files_on_organization_id"
+    t.integer "project_group_id"
+    t.string "original_filename"
+    t.integer "size"
+    t.index ["project_group_id"], name: "index_files_on_project_group_id"
   end
 
   create_table "hosts", force: :cascade do |t|
@@ -77,6 +90,8 @@ ActiveRecord::Schema[7.0].define(version: 2026_10_18_000000) do
     t.text "description"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.integer "project_group_id"
+    t.index ["project_group_id"], name: "index_playbooks_on_project_group_id"
   end
 
   create_table "plays", force: :cascade do |t|
@@ -87,6 +102,18 @@ ActiveRecord::Schema[7.0].define(version: 2026_10_18_000000) do
     t.boolean "enabled", default: true, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.integer "project_group_id"
+    t.index ["project_group_id"], name: "index_plays_on_project_group_id"
+  end
+
+  create_table "project_groups", force: :cascade do |t|
+    t.string "name", null: false
+    t.string "kind", default: "play", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.integer "parent_id"
+    t.index ["kind", "name"], name: "index_project_groups_on_kind_and_name", unique: true
+    t.index ["parent_id"], name: "index_project_groups_on_parent_id"
   end
 
   create_table "runs", force: :cascade do |t|
@@ -101,6 +128,7 @@ ActiveRecord::Schema[7.0].define(version: 2026_10_18_000000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.integer "playbook_id"
+    t.text "excluded_plays"
     t.index ["play_id"], name: "index_runs_on_play_id"
     t.index ["playbook_id"], name: "index_runs_on_playbook_id"
   end
@@ -120,6 +148,9 @@ ActiveRecord::Schema[7.0].define(version: 2026_10_18_000000) do
     t.boolean "active", default: true, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.boolean "api_enabled", default: false, null: false
+    t.string "api_key_digest"
+    t.datetime "api_key_generated_at"
     t.index ["login"], name: "index_users_on_login", unique: true
   end
 
@@ -145,10 +176,14 @@ ActiveRecord::Schema[7.0].define(version: 2026_10_18_000000) do
     t.index ["category"], name: "index_zabbix_options_on_category"
   end
 
-  add_foreign_key "files", "organizations"
+  add_foreign_key "api_tokens", "users"
+  add_foreign_key "files", "project_groups"
   add_foreign_key "hosts", "organizations"
   add_foreign_key "playbook_section_plays", "playbook_sections"
   add_foreign_key "playbook_section_plays", "plays"
   add_foreign_key "playbook_sections", "playbooks"
+  add_foreign_key "playbooks", "project_groups"
+  add_foreign_key "plays", "project_groups"
+  add_foreign_key "project_groups", "project_groups", column: "parent_id"
   add_foreign_key "runs", "playbooks"
 end

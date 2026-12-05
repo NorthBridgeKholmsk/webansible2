@@ -4,7 +4,7 @@
 
 <%= form_with url: settings_path, method: :patch, class: "g-3" do |f| %>
   <div class="card border-0 shadow-sm mb-3">
-    <div class="card-header bg-white">Общие</div>
+    <div class="card-header ba-card-header">Общие</div>
     <div class="card-body">
       <div class="mb-3">
         <%= label_tag "settings[theme]", "Тема", class: "form-label" %>
@@ -14,7 +14,7 @@
   </div>
 
   <div class="card border-0 shadow-sm mb-3">
-    <div class="card-header bg-white">Zabbix</div>
+    <div class="card-header ba-card-header">Zabbix</div>
     <div class="card-body">
       <div class="mb-3">
         <%= label_tag "settings[zabbix_url]", "Адрес Zabbix", class: "form-label" %>

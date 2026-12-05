@@ -20,8 +20,12 @@
   «hosts: all» работали как раньше). Совпадение хоста с ветвлением — точное
   равенство `host.os_type == os_type ветвления`; YAML-якоря/алиасы в
   содержимом плеев не поддерживаются (сборка отклонит такой плей);
-- Запуски с живым выводом, статусами и логами;
+- Запуски с живым выводом, статусами, логами и историей запусков;
 - Интеграция Zabbix: синхронизация хостов с прогрессом прямо в UI;
+- JSON API для интеграций (Bearer-аутентификация): логин → короткоживущий
+  токен, долгоживущие ключи пользователей, списки плеев и плейбуков, переменные
+  плея/плейбука по имени, запуск плея/плейбука на хосте с выводом выполнения —
+  [docs/API.md](docs/API.md);
 - Роли `admin` / `editor`, темы light/dark.
 
 Стек: Ruby 3.0 · Rails 7.0 · Puma · SQLite3 · importmap + Turbo/Stimulus.
@@ -43,7 +47,7 @@ bin/rails db:seed      # создаёт пользователя admin/admin —
 ## Структура проекта
 
 - `app/models` — User, Organization, Host, Variable, Play, Playbook, FileEntry,
-  Run, Setting, ZabbixOption;
+  Run, Setting, ZabbixOption, ApiToken (API-токены);
 - `app/controllers`, `app/views` — UI (ERB + Turbo);
 - `app/services` — запуск задач (`RunLauncher`), сборка плейбуков в
   multi-play YAML (`PlaybookAssembler`), разбор переменных из плея

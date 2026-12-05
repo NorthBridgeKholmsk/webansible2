@@ -68,12 +68,8 @@ body[data-theme="light"] #sidebar {
   background-color: var(--ba-sidebar-bg) !important;
   color: var(--ba-sidebar-text) !important;
 }
-body[data-theme="dark"] #sidebar a,
-body[data-theme="light"] #sidebar a,
-body[data-theme="dark"] #sidebar .btn,
-body[data-theme="light"] #sidebar .btn {
-  color: var(--ba-sidebar-text) !important;
-}
+/* Sidebar links keep their own colors (.nav-link base / :hover / .active);
+   the theme only forces the sidebar background (rule above). */
 .webansible-layout { display: flex; min-height: 100vh; }
 /* ===== Header ===== */
 .ba-header {
@@ -88,9 +84,11 @@ body[data-theme="light"] #sidebar .btn {
 .ba-header .header-actions .btn { border: 1px solid rgba(255,255,255,0.25); color: var(--ba-header-text); }
 .ba-header .header-actions .btn:hover { background-color: rgba(255,255,255,0.1); color: #fff; }
 .ba-header .user-badge { display: flex; align-items: center; gap: 8px; }
+/* ===== Sticky top bar: pinned while scrolling, like the sidebar ===== */
+.ba-topbar { position: sticky; top: 0; z-index: 1030; background-color: var(--ba-header-bg); color: var(--ba-header-text); }
 /* ===== Sidebar ===== */
 .ba-sidebar {
-  width: 260px; min-height: calc(100vh - 60px); margin-top: 60px;
+  width: 260px; min-height: calc(100vh - 56px); margin-top: 56px;
   background-color: var(--ba-sidebar-bg); color: var(--ba-sidebar-text);
   flex-shrink: 0; transition: width 0.2s ease; overflow-x: hidden;
 }
@@ -110,14 +108,20 @@ body[data-theme="light"] #sidebar .btn {
   background-color: var(--ba-sidebar-active); color: #fff;
   border-left-color: var(--ba-sidebar-active);
 }
-.ba-sidebar .nav-submenu { display: none; background-color: rgba(0,0,0,0.15); }
+.ba-sidebar ul { list-style: none; padding-left: 0; margin-bottom: 0; }
+/* Submenu shares the main sidebar background (no extra tint). */
+.ba-sidebar .nav-submenu { display: none; }
 .ba-sidebar .nav-group.open .nav-submenu { display: block; }
 .ba-sidebar .nav-submenu .nav-link { padding-left: 46px; font-size: 0.92rem; }
 .ba-sidebar .chevron { margin-left: auto; transition: transform 0.2s; }
 .ba-sidebar .nav-group.open .chevron { transform: rotate(90deg); }
-.ba-sidebar .collapsed .nav-group-title span,
-.ba-sidebar .collapsed .nav-submenu .nav-link span,
-.ba-sidebar .collapsed .chevron { display: none; }
+/* Collapsed sidebar: hide labels, keep icons only. */
+.ba-sidebar.collapsed .nav-link span,
+.ba-sidebar.collapsed .nav-group-title span,
+.ba-sidebar.collapsed .brand-text,
+.ba-sidebar.collapsed .chevron { display: none; }
+.ba-sidebar.collapsed .nav-group-title { justify-content: center; padding-left: 0; padding-right: 0; }
+.ba-sidebar.collapsed .nav-submenu .nav-link { padding-left: 0; }
 /* ===== Fixed sidebar + main offset ===== */
 #sidebar {
   position: fixed;
@@ -199,6 +203,67 @@ table.ba-table a.link-highlight:hover { text-decoration: underline; }
   .ba-header .page-title { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
-.ba-sidebar .collapsed .nav-link { justify-content: center; }
-.nav-group-title:hover { color: #fff; }
-.nav-group-title { cursor: pointer; }
+.ba-sidebar.collapsed .nav-link { justify-content: center; }
+/* The expanded section's title stays fully opaque so it reads clearly. */
+.ba-sidebar .nav-group.open .nav-group-title { opacity: 1; }
+.ba-sidebar .nav-group-title { cursor: pointer; }
+.ba-sidebar .nav-group-title:hover { opacity: 1; color: #fff; background-color: var(--ba-sidebar-hover); }
+/* ===== Группы проекта: единое дерево списков (строки-папки + строки записей) ===== */
+.ba-card-header { background-color: var(--ba-surface-alt); border-bottom: 1px solid var(--ba-border); }
+.pg-chevron-icon { transition: transform 0.15s ease; }
+/* Лейбл строки-папки (шеврон + имя): клик сворачивает/разворачивает узел. */
+.ba-group-label {
+  display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%;
+  background: none; border: 0; padding: 2px 4px; margin-left: -4px; cursor: pointer;
+  color: inherit; text-align: left; font-size: inherit; line-height: 1.5; border-radius: .25rem;
+}
+.ba-group-label:hover { background-color: rgba(134, 139, 146, 0.14); }
+.ba-group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ba-group-label[aria-expanded="false"] .pg-chevron-icon { transform: rotate(-90deg); }
+/* Колонки строк зависят от списка: у плеев есть «Активен», у файлов — «Размер». */
+.ba-tree--play { --ba-cols: minmax(0, 1fr) 140px 80px 150px; }
+.ba-tree--playbook { --ba-cols: minmax(0, 1fr) 260px 130px; }
+.ba-tree--file { --ba-cols: minmax(0, 1fr) 120px 150px; }
+/* Дерево — собственный (ограниченный) скролл-контейнер: шапка колонок липнет к
+   верху списка, а не к вьюпорту. Иначе при прокрутке страницы она «отрывается»
+   от верха дерева и наезжает на строки групп посреди списка. */
+.ba-tree { overflow: auto; max-height: calc(100vh - 230px); }
+.ba-tree-row {
+  display: grid; grid-template-columns: var(--ba-cols); gap: 8px; align-items: center;
+  padding: 6px 12px; border-bottom: 1px solid var(--ba-border); min-width: 640px;
+}
+.ba-tree-row:last-child { border-bottom: none; }
+.ba-cell { min-width: 0; overflow-wrap: anywhere; }
+/* Заголовок колонок — как thead у таблиц приложения: липнет к верху скролл-области
+   дерева (top: 0), строки прокручиваются под ним. */
+.ba-tree-head {
+  background-color: var(--ba-surface-alt); font-size: 0.82rem; text-transform: uppercase;
+  letter-spacing: 0.03em; color: var(--ba-muted); position: sticky; top: 0; z-index: 1;
+}
+/* Строка-папка (группа/подгруппа): та же сетка, что и строки записей — лейбл в
+   первой колонке, действия в последней; инлайн-формы при открытии разрастаются
+   влево от правого края (width: max-content + justify-self: end). */
+.ba-group-row { background-color: var(--ba-surface-alt); }
+.ba-group-actions {
+  grid-column: -1; justify-self: end; width: max-content; max-width: 100%;
+  display: flex; align-items: center; gap: .25rem; flex-wrap: wrap;
+}
+/* Строки записей: hover + перетаскивание. */
+.ba-record-row { cursor: grab; }
+.ba-record-row:hover { background-color: var(--ba-surface-alt); }
+.ba-record-row.ba-dragging { opacity: 0.45; }
+/* Подсветка цели при drag&drop: строка-папка или всё дерево (сброс в «без группы»). */
+.ba-drop-hover { box-shadow: inset 0 0 0 2px var(--ba-primary); background-color: var(--ba-accent) !important; }
+/* Тело узла группы (подгруппы + записи): сдвинуто на один уровень относительно
+   строки-папки родителя, с линией дерева. Вложенность накапливается через
+   рекурсию — записи в подгруппах отступлены глубже прямых записей группы. */
+.ba-node-body { margin-left: 14px; border-left: 2px solid var(--ba-border); padding-left: 8px; }
+/* ===== Окно просмотра содержимого (плей / файл): цвета следуют теме ===== */
+/* Раньше фон был захардкожен через bg-light — в тёмной теме оставалось белое
+   окно с бледным текстом. Теперь фон и текст берутся из переменных темы. */
+.ba-content-pre {
+  max-height: 500px; overflow: auto;
+  background-color: var(--ba-surface-alt); color: var(--ba-text);
+}
+/* <code> наследует цвет окна, а не розовый акцент Bootstrap. */
+.ba-content-pre code { background-color: transparent; color: inherit; }
