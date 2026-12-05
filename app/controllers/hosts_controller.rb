@@ -9,6 +9,7 @@ class HostsController < ApplicationController
     @hosts = @hosts.where(type: params[:type]) if params[:type].present?
     @hosts = @hosts.search_by_role(params[:role]) if params[:role].present?
     @hosts = @hosts.where(os_type: params[:os_type]) if params[:os_type].present?
+    @hosts = paginate(@hosts)
     content_for(:page_title) { "Хосты" }
   end
 

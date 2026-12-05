@@ -1,0 +1,12 @@
+<!-- Пагинация списков (hosts/organizations/files): @current_page/@total_pages
+     задаёт ApplicationController#paginate. Query-фильтры (q, type, …) переносятся
+     в ссылки через request.query_parameters. -->
+<% if @total_pages.to_i > 1 %>
+  <div class="d-flex justify-content-between align-items-center mt-3">
+    <% prev_page = @current_page.to_i > 1 ? @current_page.to_i - 1 : nil %>
+    <% next_page = @current_page.to_i < @total_pages ? @current_page.to_i + 1 : nil %>
+    <%= link_to "← Назад", url_for(request.query_parameters.merge(page: prev_page)), class: "btn btn-sm btn-outline-secondary" if prev_page %>
+    <span class="text-muted small">Страница <%= @current_page %> из <%= @total_pages %></span>
+    <%= link_to "Вперёд →", url_for(request.query_parameters.merge(page: next_page)), class: "btn btn-sm btn-outline-secondary" if next_page %>
+  </div>
+<% end %>

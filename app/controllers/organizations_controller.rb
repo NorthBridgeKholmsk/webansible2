@@ -3,8 +3,10 @@ class OrganizationsController < ApplicationController
 
   def index
     # Поиск по имени (частичное совпадение); пустой запрос — все организации.
-    @organizations = Organization.order(:name)
+    # includes: счётчики «Хосты»/«Переменные» в таблице без N+1-запросов.
+    @organizations = Organization.includes(:hosts, :variables).order(:name)
     @organizations = @organizations.search_by_name(params[:q]) if params[:q].present?
+    @organizations = paginate(@organizations)
     content_for(:page_title) { "Организации" }
   end
 
