@@ -7,7 +7,6 @@ class Organization < ApplicationRecord
 
   # При удалении организации удаляются все её хосты (и их переменные каскадом).
   has_many :hosts, class_name: "Host", dependent: :destroy
-  has_many :files, class_name: "FileEntry", dependent: :destroy
 
   # Переменные организации (имя/значение) — полиморфная связь.
   has_many :variables, as: :variableable, dependent: :destroy
@@ -29,11 +28,12 @@ class Organization < ApplicationRecord
     self.source == SOURCE_ZABBIX ? "Zabbix" : "Вручную"
   end
 
-  # Пустая организация — нет ни хостов, ни файлов, ни переменных.
+  # Пустая организация — нет ни хостов, ни переменных (файлы к организации не
+  # привязаны — это глобальные ассеты в группах kind "file").
   # Используется синхронизацией: zabbix-организацию удаляем только если в ней
-  # не осталось пользовательских данных (иначе снесём файлы/переменные).
+  # не осталось пользовательских данных.
   def empty?
-    hosts.none? && files.none? && variables.none?
+    hosts.none? && variables.none?
   end
 
   # Поиск по списку организаций (index): частичное совпадение по имени.

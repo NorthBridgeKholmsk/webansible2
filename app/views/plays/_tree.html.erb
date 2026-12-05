@@ -1,0 +1,20 @@
+<!-- Единое дерево списка плеев: корневые группы по алфавиту, затем нераспределённые
+     записи верхнего уровня (не группа). Обёртка #plays-tree-wrap (дерево + подсказка)
+     заменяется целиком turbo-stream'ом после drag&drop. -->
+<div id="plays-tree-wrap">
+  <div class="card border-0 shadow-sm ba-tree ba-tree--play" id="plays-tree">
+    <div class="ba-tree-row ba-tree-head">
+      <div class="ba-cell">Название</div>
+      <div class="ba-cell">ОС</div>
+      <div class="ba-cell">Активен</div>
+      <div class="ba-cell text-end">Действия</div>
+    </div>
+    <% @root_play_groups.each do |group| %>
+      <%= render "shared/project_group_node", group: group, kind: "play", groups_by_id: @play_groups_by_id, items_by_group: @plays_by_group, group_totals: @play_group_totals, row_partial: "plays/play_row" %>
+    <% end %>
+    <% @ungrouped_plays.each do |play| %>
+      <%= render "plays/play_row", record: play, draggable: true %>
+    <% end %>
+  </div>
+  <p class="text-muted small mt-2 mb-0"><i class="bi bi-hand-index"></i> Перетащите запись на группу (или подгруппу), чтобы изменить её назначение; сброс — перетаскивание в пустое место списка.</p>
+</div>

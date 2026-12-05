@@ -21,6 +21,10 @@
     <%= f.label :name, "Название", class: "form-label" %>
     <%= f.text_field :name, class: "form-control", required: true %>
   </div>
+  <div class="col-md-6">
+    <%= f.label :project_group_id, "Группа", class: "form-label" %>
+    <%= f.select :project_group_id, ProjectGroup.select_options("playbook"), include_blank: "— без группы —", class: "form-select" %>
+  </div>
   <div class="col-12">
     <%= f.label :description, "Описание", class: "form-label" %>
     <%= f.text_area :description, rows: 2, class: "form-control" %>

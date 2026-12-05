@@ -8,26 +8,35 @@
 <div class="d-flex align-items-center justify-content-between mb-4">
   <h1 class="h4 mb-0"><code><%= @file.name %></code></h1>
   <div class="d-flex gap-2">
+    <%= link_to file_download_path(@file), class: "btn btn-success" do %>
+      <i class="bi bi-download"></i> Скачать
+    <% end %>
     <%= link_to edit_file_path(@file), class: "btn btn-outline-primary" do %>
       <i class="bi bi-pencil"></i> Редактировать
     <% end %>
-    <%= link_to file_path(@file), class: "btn btn-outline-danger", data: { turbo_method: :delete, turbo_confirm: "Удалить?" } do %>
+    <%= link_to file_path(@file), class: "btn btn-outline-danger", data: { turbo_method: :delete, turbo_confirm: "Удалить файл «#{@file.name}»? Файл будет удалён с сервера." } do %>
       <i class="bi bi-trash"></i> Удалить
     <% end %>
   </div>
 </div>
 
 <div class="card border-0 shadow-sm">
-  <div class="card-header bg-white">Информация</div>
-  <table class="table mb-0">
-    <tr><th class="w-25">Имя</th><td><code><%= @file.name %></code></td></tr>
-    <tr><th>Путь</th><td><code><%= @file.path %></code></td></tr>
-    <tr><th>Организация</th><td class="text-muted"><%= @file.organization&.name %></td></tr>
-    <tr><th>Тип</th><td><%= @file.mime_type %></td></tr>
+  <div class="card-header ba-card-header">Информация</div>
+  <table class="table mb-0 align-middle">
+    <tr><th class="w-25">Имя в списке</th><td><%= @file.name %></td></tr>
+    <tr><th>Оригинальное имя</th><td><code><%= @file.original_filename.presence || "—" %></code></td></tr>
+    <tr><th>Размер</th><td><%= number_to_human_size(@file.size || 0) %></td></tr>
+    <tr><th>Тип (MIME)</th><td><%= @file.mime_type %></td></tr>
+    <tr><th>Группа</th><td class="text-muted"><%= @file.project_group&.name.presence || "Без группы" %></td></tr>
+    <tr><th>Создан</th><td class="text-muted small"><%= @file.created_at.strftime("%d.%m.%Y %H:%M") %></td></tr>
+    <tr><th>Обновлён</th><td class="text-muted small"><%= @file.updated_at.strftime("%d.%m.%Y %H:%M") %></td></tr>
   </table>
 </div>
 
-<div class="card border-0 shadow-sm mt-3">
-  <div class="card-header bg-white">Содержимое</div>
-  <pre class="mb-0 p-3 bg-light" style="max-height: 500px; overflow: auto;"><code><%= @file.content %></code></pre>
-</div>
+<% if @file.disk_path.nil? && @file.content.present? %>
+  <!-- Legacy-запись без файла на диске: показываем текст из БД. -->
+  <div class="card border-0 shadow-sm mt-3">
+    <div class="card-header ba-card-header">Содержимое</div>
+    <pre class="mb-0 p-3 ba-content-pre"><code><%= @file.content %></code></pre>
+  </div>
+<% end %>

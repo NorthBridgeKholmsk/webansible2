@@ -1,0 +1,19 @@
+<!-- Единое дерево списка плейбуков: корневые группы по алфавиту, затем нераспределённые
+     записи верхнего уровня (не группа). Обёртка #playbooks-tree-wrap (дерево + подсказка)
+     заменяется целиком turbo-stream'ом после drag&drop. -->
+<div id="playbooks-tree-wrap">
+  <div class="card border-0 shadow-sm ba-tree ba-tree--playbook" id="playbooks-tree">
+    <div class="ba-tree-row ba-tree-head">
+      <div class="ba-cell">Название</div>
+      <div class="ba-cell">ОС</div>
+      <div class="ba-cell text-end">Действия</div>
+    </div>
+    <% @root_playbook_groups.each do |group| %>
+      <%= render "shared/project_group_node", group: group, kind: "playbook", groups_by_id: @playbook_groups_by_id, items_by_group: @playbooks_by_group, group_totals: @playbook_group_totals, row_partial: "playbooks/playbook_row" %>
+    <% end %>
+    <% @ungrouped_playbooks.each do |pb| %>
+      <%= render "playbooks/playbook_row", record: pb, draggable: true %>
+    <% end %>
+  </div>
+  <p class="text-muted small mt-2 mb-0"><i class="bi bi-hand-index"></i> Перетащите запись на группу (или подгруппу), чтобы изменить её назначение; сброс — перетаскивание в пустое место списка.</p>
+</div>

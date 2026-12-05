@@ -1,0 +1,20 @@
+<!-- Строка плея в общем дереве списков (внутри группы/подгруппы или верхний уровень).
+     Перетаскивается drag&drop на строку-папку (смена группы) или на фон дерева («без группы»).
+     locals: record:, draggable: -->
+<% dnd = (local_assigns.key?(:draggable) && draggable) ? { draggable: "true", data: { record_id: record.id } } : {} %>
+<div class="ba-tree-row ba-record-row" <%= tag.attributes(dnd) %>>
+  <div class="ba-cell"><%= link_to record.name, play_path(record), class: "text-decoration-none" %></div>
+  <div class="ba-cell"><span class="badge bg-secondary"><%= record.os_type %></span></div>
+  <div class="ba-cell"><%= record.enabled ? yes_icon : no_icon %></div>
+  <div class="ba-cell text-end">
+    <%= link_to new_run_path(play_id: record.id), class: "btn btn-sm btn-outline-success", title: "Запуск" do %>
+      <i class="bi bi-play"></i>
+    <% end %>
+    <%= link_to edit_play_path(record), class: "btn btn-sm btn-outline-primary" do %>
+      <i class="bi bi-pencil"></i>
+    <% end %>
+    <%= link_to play_path(record), class: "btn btn-sm btn-outline-danger", data: { turbo_method: :delete, turbo_confirm: "Удалить?" } do %>
+      <i class="bi bi-trash"></i>
+    <% end %>
+  </div>
+</div>

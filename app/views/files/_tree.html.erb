@@ -1,0 +1,19 @@
+<!-- Единое дерево списка файлов: корневые группы по алфавиту, затем нераспределённые
+     записи верхнего уровня (не группа). Обёртка #files-tree-wrap (дерево + подсказка)
+     заменяется целиком turbo-stream'ом после drag&drop. -->
+<div id="files-tree-wrap">
+  <div class="card border-0 shadow-sm ba-tree ba-tree--file" id="files-tree">
+    <div class="ba-tree-row ba-tree-head">
+      <div class="ba-cell">Название</div>
+      <div class="ba-cell">Размер</div>
+      <div class="ba-cell text-end">Действия</div>
+    </div>
+    <% @root_file_groups.each do |group| %>
+      <%= render "shared/project_group_node", group: group, kind: "file", groups_by_id: @file_groups_by_id, items_by_group: @files_by_group, group_totals: @file_group_totals, row_partial: "files/file_row" %>
+    <% end %>
+    <% @ungrouped_files.each do |file| %>
+      <%= render "files/file_row", record: file, draggable: true %>
+    <% end %>
+  </div>
+  <p class="text-muted small mt-2 mb-0"><i class="bi bi-hand-index"></i> Перетащите запись на группу (или подгруппу), чтобы изменить её назначение; сброс — перетаскивание в пустое место списка.</p>
+</div>

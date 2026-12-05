@@ -12,7 +12,7 @@
     <input type="hidden" name="<%= name_prefix %>[id]" value="<%= section.id %>" data-pb-keep>
     <input type="hidden" name="<%= name_prefix %>[_destroy]" value="0" data-section-destroy data-pb-keep>
   <% end %>
-  <div class="card-header bg-white d-flex align-items-center gap-2 py-2">
+  <div class="card-header ba-card-header d-flex align-items-center gap-2 py-2">
     <span class="badge bg-primary playbook-os-badge"><i class="bi bi-hdd-stack me-1"></i><span data-os-label><%= host_option_label("os_type", section.os_type) %></span></span>
     <button type="button" class="btn btn-sm btn-outline-secondary change-os-btn" title="Изменить ОС ветвления">
       <i class="bi bi-arrow-repeat"></i> Изменить ОС

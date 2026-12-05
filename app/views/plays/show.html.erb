@@ -21,7 +21,7 @@
 </div>
 
 <div class="card border-0 shadow-sm mb-4">
-  <div class="card-header bg-white">Информация</div>
+  <div class="card-header ba-card-header">Информация</div>
   <table class="table mb-0">
     <tr><th class="w-25">Название</th><td><%= @play.name %></td></tr>
     <tr><th>ОС</th><td><span class="badge bg-secondary"><%= @play.os_type %></span></td></tr>
@@ -31,6 +31,7 @@
 </div>
 
 <div class="card border-0 shadow-sm">
-  <div class="card-header bg-white">Содержимое</div>
-  <pre class="mb-0 p-3 bg-light" style="max-height: 500px; overflow: auto;"><code><%= @play.content %></code></pre>
+  <div class="card-header ba-card-header">Содержимое</div>
+  <!-- id нужен app.js: при наличии CodeMirror <pre> заменяется read-only редактором. -->
+  <pre class="mb-0 p-3 ba-content-pre" id="play_content_view"><code><%= @play.content %></code></pre>
 </div>

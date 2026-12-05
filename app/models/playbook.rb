@@ -5,6 +5,9 @@ class Playbook < ApplicationRecord
 
   accepts_nested_attributes_for :sections, allow_destroy: true
 
+  # Группа (папка) для организации списка; NULL — «без группы».
+  belongs_to :project_group, optional: true
+
   validates :name, presence: true
 
   # ОС всех ветвлений плейбука (для списка плейбуков). Дублей ОС в пределах

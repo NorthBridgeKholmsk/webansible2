@@ -1,0 +1,19 @@
+<!-- Строка файла в общем дереве списков (внутри группы/подгруппы или верхний уровень).
+     Перетаскивается drag&drop на строку-папку (смена группы) или на фон дерева («без группы»).
+     locals: record:, draggable: -->
+<% dnd = (local_assigns.key?(:draggable) && draggable) ? { draggable: "true", data: { record_id: record.id } } : {} %>
+<div class="ba-tree-row ba-record-row" <%= tag.attributes(dnd) %>>
+  <div class="ba-cell"><%= link_to record.name, file_path(record), class: "text-decoration-none" %></div>
+  <div class="ba-cell text-muted"><%= number_to_human_size(record.size || 0) %></div>
+  <div class="ba-cell text-end">
+    <%= link_to file_download_path(record), class: "btn btn-sm btn-outline-success", title: "Скачать" do %>
+      <i class="bi bi-download"></i>
+    <% end %>
+    <%= link_to edit_file_path(record), class: "btn btn-sm btn-outline-primary" do %>
+      <i class="bi bi-pencil"></i>
+    <% end %>
+    <%= link_to file_path(record), class: "btn btn-sm btn-outline-danger", data: { turbo_method: :delete, turbo_confirm: "Удалить файл «#{record.name}»? Файл будет удалён с сервера." } do %>
+      <i class="bi bi-trash"></i>
+    <% end %>
+  </div>
+</div>

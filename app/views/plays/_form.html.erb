@@ -1,3 +1,6 @@
+<%# Файлы для вставки пути в содержимое плея: только записи с файлом на диске.
+    ansible-playbook запускается локально, поэтому в YAML подставляется абсолютный путь. %>
+<% picker_files = FileEntry.where.not(path: nil).order(:name).map { |f| [f, f.disk_path] }.select { |_f, p| p } %>
   <% if @play.errors.any? %>
     <div class="col-12">
       <div class="alert alert-danger" role="alert">
@@ -15,6 +18,10 @@
     <%= f.label :name, "Название", class: "form-label" %>
     <%= f.text_field :name, class: "form-control", required: true %>
   </div>
+  <div class="col-md-6">
+    <%= f.label :project_group_id, "Группа", class: "form-label" %>
+    <%= f.select :project_group_id, ProjectGroup.select_options("play"), include_blank: "— без группы —", class: "form-select" %>
+  </div>
   <div class="col-12">
     <%= f.label :os_type, "Операционная система", class: "form-label" %>
     <%= f.select :os_type, host_option_select_options("os_type"), { include_blank: "—" }, class: "form-select", required: true %>
@@ -24,7 +31,14 @@
     <%= f.text_area :description, rows: 2, class: "form-control" %>
   </div>
   <div class="col-12">
-    <%= f.label :content, "Содержимое", class: "form-label" %>
+    <div class="d-flex justify-content-between align-items-center">
+      <%= f.label :content, "Содержимое", class: "form-label mb-0" %>
+      <% if picker_files.any? %>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#play-file-picker-modal">
+          <i class="bi bi-file-earmark"></i> Вставить путь к файлу
+        </button>
+      <% end %>
+    </div>
     <%= f.text_area :content, rows: 16, class: "form-control font-monospace", placeholder: "---\n- host: all\n  tasks:" %>
   </div>
   <div class="col-12">
@@ -40,3 +54,26 @@
     </div>
   </div>
 <% end %>
+<% if picker_files.any? %>
+<!-- Диалог выбора файла: клик вставляет абсолютный путь в «Содержимое» на позицию курсора. -->
+<div class="modal fade" id="play-file-picker-modal" tabindex="-1" data-insert-into="play_content" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">Вставить путь к файлу</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
+      </div>
+      <div class="modal-body" style="max-height: 60vh; overflow-y: auto;">
+        <p class="text-muted small mb-2">Кликните по файлу — его путь будет вставлен в позицию курсора.</p>
+        <% picker_files.each do |file, path| %>
+          <button type="button" class="btn btn-outline-primary d-block w-100 text-start mb-1" data-file-path="<%= path.to_s %>">
+            <%= file.project_group ? "#{file.project_group.name} / " : "" %><%= file.name %>
+            <span class="d-block text-muted small"><%= path %></span>
+          </button>
+        <% end %>
+      </div>
+    </div>
+  </div>
+</div>
+<% end %>
+

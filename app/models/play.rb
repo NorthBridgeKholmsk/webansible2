@@ -9,6 +9,9 @@ class Play < ApplicationRecord
   # Ссылки из плейбуков: удаление плея убирает его из всех ветвлений.
   has_many :playbook_section_plays, dependent: :destroy
 
+  # Группа (папка) для организации списка; NULL — «без группы».
+  belongs_to :project_group, optional: true
+
   validates :name, presence: true
   validates :os_type, presence: true
 

@@ -2,8 +2,23 @@ class PlaysController < ApplicationController
   before_action :set_play, only: [:show, :edit, :update, :destroy]
 
   def index
-    @plays = Play.order(:name)
+    load_tree_data
     content_for(:page_title) { "Плеи" }
+  end
+
+  # Drag&drop: перенос плея в группу/подгруппу (project_group_id) или обратно
+  # без группы (пустое значение). Ответ — turbo-stream, заменяющий дерево целиком.
+  def move_group
+    @play = Play.find(params[:id])
+    target_id = params[:project_group_id].presence
+    if target_id.present? && ProjectGroup.play.find_by(id: target_id).blank?
+      return render json: { error: "Группа не найдена" }, status: :unprocessable_entity
+    end
+    @play.update!(project_group_id: target_id)
+    load_tree_data
+    # turbo-rails 2.x: replace возвращает строку — рендерим через html:.
+    # Целем идёт обёртка (дерево + подсказка), чтобы замена не дублировала подсказку.
+    render html: turbo_stream.replace("plays-tree-wrap", partial: "plays/tree")
   end
 
   def show
@@ -45,6 +60,19 @@ class PlaysController < ApplicationController
 
   private
 
+  # Данные для единого дерева списка: все группы (id → группа), корневые по алфавиту,
+  # записи по id группы + нераспределённые (верхний уровень) и общее число записей
+  # в каждой группе с учётом подгрупп.
+  def load_tree_data
+    plays = Play.order(:name)
+    @play_groups_by_id = ProjectGroup.play.to_a.index_by(&:id)
+    @root_play_groups = ProjectGroup.play.roots.order(:name).to_a
+    grouped = plays.group_by(&:project_group_id)
+    @plays_by_group = grouped
+    @ungrouped_plays = grouped.delete(nil) || []
+    @play_group_totals = ProjectGroup.total_counts(@play_groups_by_id, @plays_by_group)
+  end
+
   def set_play
     @play = Play.find(params[:id])
   end
@@ -55,6 +83,6 @@ class PlaysController < ApplicationController
   end
 
   def play_params
-    params.require(:play).permit(:name, :os_type, :content, :description, :enabled)
+    params.require(:play).permit(:name, :os_type, :content, :description, :enabled, :project_group_id)
   end
 end

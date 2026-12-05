@@ -21,7 +21,7 @@
 </div>
 
 <div class="card border-0 shadow-sm mb-4">
-  <div class="card-header bg-white">Информация</div>
+  <div class="card-header ba-card-header">Информация</div>
   <table class="table mb-0">
     <tr><th class="w-25">Название</th><td><%= @playbook.name %></td></tr>
     <tr><th>Описание</th><td class="text-muted"><%= @playbook.description %></td></tr>
@@ -29,7 +29,7 @@
 </div>
 
 <div class="card border-0 shadow-sm">
-  <div class="card-header bg-white">Ветвления по ОС</div>
+  <div class="card-header ba-card-header">Ветвления по ОС</div>
   <% if @playbook.sections.empty? %>
     <div class="card-body text-center text-muted">Ветвления отсутствуют — добавьте их в редакторе</div>
   <% else %>
