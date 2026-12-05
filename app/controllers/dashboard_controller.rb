@@ -1,6 +1,10 @@
 class DashboardController < ApplicationController
   # Стриминг ответов (JSON-lines прогресса синхронизации) — см. zabbix_sync.
   include ActionController::Live
+
+  # Разрешение конфликта IP — обычное JSON-действие, поэтому redirect-guard
+  # допустим (в отличие от стримингового zabbix_sync).
+  before_action :require_admin!, only: [:resolve_ip_conflict]
   def index
     @organization_count = Organization.count
     @host_count = Host.count
@@ -84,6 +88,44 @@ class DashboardController < ApplicationController
     Zabbix::Syncer.request_cancel!
     Rails.logger.info("[ZabbixSync] cancel requested user=#{current_user&.login}")
     render json: { cancelled: true }
+  end
+
+  # Разрешение конфликта IP из модалки синхронизации (кнопка «Заменить имя»):
+  # применяем к старому хосту — владельцу совпавшего IP — имя и атрибуты узла
+  # из Zabbix: тип/ОС/роли/организацию. Логин/пароль, переменные и сам IP не
+  # трогаем (IP у владельца и так тот же — отсюда конфликт).
+  def resolve_ip_conflict
+    host = Host.find_by(id: params[:old_host_id])
+    new_name = params[:new_name].to_s.strip
+
+    return render json: { ok: false, error: "Хост не найден" }, status: :unprocessable_entity unless host
+    return render json: { ok: false, error: "Новое имя пустое" }, status: :unprocessable_entity if new_name.blank?
+    # Защита от устаревшего клика: с момента синхронизации IP мог измениться.
+    return render json: { ok: false, error: "IP изменился — повторите синхронизацию" }, status: :unprocessable_entity unless host.ip == params[:ip].to_s
+    # Уникального индекса на hosts.name нет — коллизию ловим явно.
+    taken = Host.where(name: new_name).where.not(id: host.id).exists?
+    return render json: { ok: false, error: "Хост с таким именем уже существует" }, status: :unprocessable_entity if taken
+
+    old_name = host.name
+    host.name = new_name
+    host.type = params[:type] if params[:type].present?
+    host.os_type = params[:os_type] if params[:os_type].present?
+    roles = Array(params[:role])
+    host.role = roles if roles.any?
+    if params[:org_name].present?
+      organization = Organization.find_by(name: params[:org_name]) ||
+                     Organization.create!(name: params[:org_name], source: Organization::SOURCE_ZABBIX)
+      host.organization_id = organization.id
+    end
+
+    begin
+      host.save!
+    rescue ActiveRecord::RecordInvalid => e
+      return render json: { ok: false, error: "Не удалось сохранить хост: #{e.message}" }, status: :unprocessable_entity
+    end
+
+    Rails.logger.info("[ZabbixSync] ip conflict resolved: old=#{old_name} new=#{new_name} user=#{current_user&.login}")
+    render json: { ok: true, message: "Имя заменено: #{old_name} → #{new_name}" }
   end
 
   private

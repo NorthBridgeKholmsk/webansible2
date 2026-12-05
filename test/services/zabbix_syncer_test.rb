@@ -188,12 +188,12 @@ class ZabbixSyncerTest < ActiveSupport::TestCase
     assert_equal "Не указан тип ОС", err[:message]
   end
 
-  test "дублирующийся IP — ошибка с адресом и хостом-владельцем" do
+  test "дублирующийся IP — ошибка с адресом, владельцем и данными для разрешения" do
     client = FakeClient.new(
       groups: [],
       hosts: [
         { "host" => "s-first.most", "groups" => [{"name" => "Web-servers"}, {"name" => "Linux-OS"}], "interfaces" => [{"ip" => "10.5.5.5", "main" => true}] },
-        { "host" => "s-second.most", "groups" => [{"name" => "Web-servers"}, {"name" => "Windows"}], "interfaces" => [{"ip" => "10.5.5.5", "main" => true}] }
+        { "host" => "s-second.sanes-office.temp", "groups" => [{"name" => "DB-servers"}, {"name" => "Windows"}, {"name" => "Frontend-role"}], "interfaces" => [{"ip" => "10.5.5.5", "main" => true}] }
       ]
     )
 
@@ -202,8 +202,34 @@ class ZabbixSyncerTest < ActiveSupport::TestCase
     assert_equal 1, result.created
     assert_equal 1, result.skipped
     err = result.errors.first
-    assert_equal "s-second.most", err[:name]
+    owner = Host.find_by(name: "s-first.most")
+    assert_equal "s-second.sanes-office.temp", err[:name]
     assert_equal "IP-адрес 10.5.5.5 уже используется хостом s-first.most", err[:message]
+    # Данные для кнопки «Заменить имя» в модалке (STRING-ключи — уходят в JSON).
+    conflict = err[:ip_conflict]
+    assert_equal "10.5.5.5", conflict["ip"]
+    assert_equal owner.id, conflict["old_host_id"]
+    assert_equal "s-first.most", conflict["old_name"]
+    assert_equal "s-second.sanes-office.temp", conflict["new_name"]
+    assert_equal "DB-servers", conflict["type"]
+    assert_equal "Windows", conflict["os_type"]
+    assert_equal ["Frontend-role"], conflict["role"]
+    assert_equal "sanes-office", conflict["org_name"]
+  end
+
+  test "не-IP ошибки не несут данных конфликта" do
+    client = FakeClient.new(
+      groups: [],
+      hosts: [
+        { "host" => "s-noos2.most", "groups" => [{"name" => "Web-servers"}], "interfaces" => [{"ip" => "10.9.8.8", "main" => true}] }
+      ]
+    )
+
+    result = Zabbix::Syncer.new(client: client).run
+
+    err = result.errors.first
+    assert_equal "Не указан тип ОС", err[:message]
+    refute err.key?(:ip_conflict)
   end
 
   test "сообщения об ошибках не содержат сырого текста исключений" do

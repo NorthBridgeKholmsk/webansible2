@@ -23,5 +23,10 @@ class DashboardTest < ActionDispatch::IntegrationTest
     # The DashboardController#index sets content_for(:page_title) { "Главная" };
     # it must reach the layout (proving content_for works after the fix).
     assert_match(/Главная/, @response.body)
+    # The «Проект» sidebar section must carry a real Bootstrap Icons glyph
+    # (bi-folder4 does not exist in bootstrap-icons and rendered as an empty box).
+    assert_select ".nav-group[data-group=project] .nav-group-title .bi-folder2-open", count: 1
+    # The top bar must be pinned while scrolling (sticky positioning class).
+    assert_select "header.ba-topbar", count: 1
   end
 end

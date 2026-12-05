@@ -67,7 +67,7 @@
     <div class="d-flex gap-2 flex-wrap">
       <%= link_to "Организация", new_organization_path, class: "btn btn-primary" %>
       <%= link_to "Хост", new_host_path, class: "btn btn-outline-primary" %>
-      <%= link_to "Файл", new_file_path, class: "btn btn-outline-primary" %>
+      <%= link_to "Файл", files_path, class: "btn btn-outline-primary" %>
       <%= link_to "Плей", new_play_path, class: "btn btn-outline-primary" %>
       <%= link_to "Плейбук", new_playbook_path, class: "btn btn-outline-primary" %>
       <%= link_to "Запуск", run_path, class: "btn btn-success" %>
@@ -91,6 +91,13 @@
             <p class="mt-2 mb-0 small text-muted" id="zabbixStatus">Ожидание…</p>
           </div>
           <ul id="zabbixResults" class="small mb-0 list-unstyled"></ul>
+          <!-- Проблемные хосты — таблицей; у строк с конфликтом IP есть кнопка разрешения. -->
+          <table class="table table-hover table-sm small mt-2 mb-0" id="zabbixErrorTable" hidden>
+            <thead>
+              <tr><th>Хост</th><th>Проблема</th><th style="width:170px">Действия</th></tr>
+            </thead>
+            <tbody id="zabbixErrorRows"></tbody>
+          </table>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-danger" id="zabbixSyncCancel" hidden>Отменить</button>
@@ -114,6 +121,8 @@
     var results = document.getElementById('zabbixResults');
     var doneBtn = document.getElementById('zabbixModalDone');
     var cancelBtn = document.getElementById('zabbixSyncCancel');
+    var errorTable = document.getElementById('zabbixErrorTable');
+    var errorTbody = document.getElementById('zabbixErrorRows');
     // syncRunning — «синхронизация идёт»: повторный клик по кнопке только открывает
     // модалку (живой прогресс), новый fetch не стартует. Сбрасывается на done/ошибке.
     var syncRunning = false;
@@ -161,11 +170,38 @@
       if (msg.deleted_orgs > 0) parts.push('Удалено организаций: ' + msg.deleted_orgs);
       info.textContent = parts.join(' | ');
       results.appendChild(info);
-      (msg.errors || []).forEach(function (e) {
-        var li = document.createElement('li');
-        li.className = 'text-danger';
-        li.textContent = (e.name ? e.name + ': ' : '') + e.message;
-        results.appendChild(li);
+      // Проблемные хосты — строками таблицы; у строк с конфликтом IP — кнопка «Заменить имя».
+      errorTbody.innerHTML = '';
+      var errors = msg.errors || [];
+      errorTable.hidden = !(errors.length > 0);
+      errors.forEach(function (e) {
+        var tr = document.createElement('tr');
+        var tdHost = document.createElement('td');
+        tdHost.textContent = e.name || '—';
+        var tdProblem = document.createElement('td');
+        tdProblem.className = 'text-danger';
+        tdProblem.textContent = e.message;
+        var tdAction = document.createElement('td');
+        if (e.ip_conflict && e.ip_conflict.old_host_id) {
+          var c = e.ip_conflict;
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'btn btn-sm btn-outline-warning';
+          b.textContent = 'Заменить имя';
+          b.dataset.oldHostId = String(c.old_host_id);
+          b.dataset.oldName = c.old_name || '';
+          b.dataset.ip = c.ip || '';
+          b.dataset.newName = c.new_name || '';
+          b.dataset.type = c.type || '';
+          b.dataset.osType = c.os_type || '';
+          b.dataset.role = JSON.stringify(c.role || []);
+          b.dataset.orgName = c.org_name || '';
+          tdAction.appendChild(b);
+        }
+        tr.appendChild(tdHost);
+        tr.appendChild(tdProblem);
+        tr.appendChild(tdAction);
+        errorTbody.appendChild(tr);
       });
       doneBtn.hidden = false;
     }
@@ -184,6 +220,8 @@
       if (syncRunning) return; // синхронизация идёт — только живой прогресс, новый fetch не стартует
       bar.style.width = '0%';
       results.innerHTML = '';
+      errorTbody.innerHTML = '';
+      errorTable.hidden = true;
       doneBtn.hidden = true;
       cancelBtn.hidden = false;
       setProgress(0, 0);
@@ -250,6 +288,47 @@
         // Сервер не принял отмену — client-side fallback: рвём fetch,
         // частичная сводка появится в обработчике AbortError.
         if (abortController) abortController.abort(); else finishPartial();
+      });
+    });
+
+    // «Заменить имя» в строке таблицы проблемных хостов: применяем к старому хосту
+    // (владелец совпавшего IP) данные узла из Zabbix — имя, тип/ОС, роли, org.
+    errorTbody.addEventListener('click', function (ev) {
+      var btn = ev.target && ev.target.closest ? ev.target.closest('button[data-old-host-id]') : null;
+      if (!btn || btn.disabled) return;
+      var c = {
+        oldHostId: btn.dataset.oldHostId, ip: btn.dataset.ip, newName: btn.dataset.newName,
+        type: btn.dataset.type, osType: btn.dataset.osType, orgName: btn.dataset.orgName,
+        oldName: btn.dataset.oldName || ''
+      };
+      var roles = [];
+      try { roles = JSON.parse(btn.dataset.role || '[]'); } catch (e) {}
+      if (!confirm('Заменить хост ' + c.oldName + ' на ' + c.newName + ' из Zabbix?\nБудут обновлены имя, тип, ОС, роли и организация. Логин/пароль и переменные не изменятся.')) return;
+
+      btn.disabled = true;
+      var meta = document.querySelector('meta[name=csrf-token]');
+      fetch('<%= zabbix_resolve_ip_conflict_path %>', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': meta ? meta.getAttribute('content') : '',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+          old_host_id: c.oldHostId, ip: c.ip, new_name: c.newName,
+          type: c.type, os_type: c.osType, role: roles, org_name: c.orgName
+        })
+      }).then(function (resp) {
+        return resp.json().catch(function () { return {}; }).then(function (data) {
+          if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+          btn.outerHTML = '<span class="text-success">Заменено ✓</span>';
+        });
+      }).catch(function (e) {
+        btn.disabled = false;
+        var span = document.createElement('span');
+        span.className = 'text-danger';
+        span.textContent = e.message || 'Ошибка';
+        btn.replaceWith(span);
       });
     });
     }

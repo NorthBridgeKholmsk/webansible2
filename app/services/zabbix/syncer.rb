@@ -121,7 +121,11 @@ module Zabbix
           else result.skipped += 1
           end
         rescue => e
-          result.errors << { name: zhost_name(zhost), message: friendly_message(e, zhost) }
+          err = { name: zhost_name(zhost), message: friendly_message(e, zhost) }
+          # Конфликт IP — дополнительно отдаём данные для кнопки «Заменить имя» в модалке.
+          conflict = ip_conflict_info(e, zhost)
+          err[:ip_conflict] = conflict if conflict
+          result.errors << err
           result.skipped += 1
         ensure
           @result_callback&.call(processed: processed, total: total)
@@ -197,11 +201,44 @@ module Zabbix
       end
     end
 
+    # Владелец IP-адреса узла в БД — хост, чей IP совпал с IP из Zabbix.
+    def ip_owner(zhost)
+      ip = interface_ip(zhost)
+      return nil if ip.blank?
+
+      Host.find_by(ip: ip)
+    end
+
+    # Данные для кнопки разрешения конфликта IP в модалке: применить к старому
+    # хосту (владелец совпавшего IP) имя и атрибуты узла из Zabbix. Значения
+    # считаются теми же хелперами, что и в upsert_host; ключи — строки, т.к.
+    # хэш уходит в JSON сводки. nil — если ошибка не про конфликт UNIQUE hosts.ip
+    # или владельца с другим именем нет (разрешать нечего).
+    def ip_conflict_info(e, zhost)
+      return nil unless e.message.to_s.include?("UNIQUE constraint failed: hosts.ip")
+
+      owner = ip_owner(zhost)
+      name = zhost_name(zhost)
+      return nil if owner.nil? || owner.name == name
+
+      groups = host_groups(zhost)
+      {
+        "ip" => interface_ip(zhost),
+        "old_host_id" => owner.id,
+        "old_name" => owner.name,
+        "new_name" => name,
+        "type" => first_match(groups, enabled_values("type")),
+        "os_type" => first_match(groups, enabled_values("os_type")),
+        "role" => role_matches(groups),
+        "org_name" => organization_name(name)
+      }
+    end
+
     # Для дублирующегося IP указываем сам адрес и хост-владельца (если найден),
     # чтобы админ сразу понимал, что исправлять.
     def unique_ip_message(zhost)
       ip = interface_ip(zhost)
-      owner = Host.find_by(ip: ip) if ip.present?
+      owner = ip_owner(zhost)
       if owner && owner.name != zhost_name(zhost)
         "IP-адрес #{ip} уже используется хостом #{owner.name}"
       else
@@ -255,7 +292,7 @@ module Zabbix
     #   - хосты с источником "zabbix", которых нет в списке — удалены/деактивированы
     #     в Zabbix или перенесены в группы вне «Типов хостов»; ручные не трогаем;
     #   - zabbix-организации, ставшие пустыми после удаления хостов (нет ни хостов,
-    #     ни файлов, ни переменных) — пользовательские данные их сохраняют.
+    #     ни переменных) — пользовательские данные их сохраняют.
     def remove_stale_records(zhosts, result)
       zabbix_names = zhosts.map { |z| zhost_name(z) }.to_set
 
