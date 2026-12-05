@@ -3,6 +3,12 @@ require "active_support/core_ext/integer/time"
 Rails.application.configure do
   # Настройки здесь имеют приоритет над config/application.rb.
 
+  # Еженедельная ротация лога (logger gem 1.7): старый файл переименовывается
+  # в development.log.YYYYMMDD, новый создаётся автоматически.
+  logger = ActiveSupport::Logger.new(Rails.root.join("log", "development.log"), "weekly")
+  logger.formatter = config.log_formatter
+  config.logger = ActiveSupport::TaggedLogging.new(logger)
+
   # В development код перезагружается при каждом изменении: ответ медленнее,
   # но не нужно перезапускать веб-сервер после правок кода.
   config.cache_classes = false

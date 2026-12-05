@@ -49,8 +49,11 @@ gem "bootsnap", require: false
 # gem "image_processing", "~> 1.2"
 
 group :development, :test do
-  # See https://guides.rubyonrails.org/debugging_rails_applications.html#debugging-with-the-debug-gem
-  gem "debug", platforms: %i[ mri mingw x64_mingw ]
+  # require: false — в lock закреплён старый ruby-debug (0.1.0), который при
+  # автозагрузке Bundler.require останавливает процесс на баннере отладчика;
+  # подтягивать его явно (require "debug") не нужно, а для настоящего
+  # интерактивного отладчика позже стоит сделать `bundle update debug`.
+  gem "debug", require: false, platforms: %i[ mri mingw x64_mingw ]
 end
 
 group :development do
