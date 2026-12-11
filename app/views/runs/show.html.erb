@@ -12,7 +12,10 @@
   </h1>
   <% if [Run::STATUS_PENDING, Run::STATUS_RUNNING].include?(@run.status) %>
     <!-- «Прервать»: POST /runs/:id/cancel (RunsController#cancel). Confirm навешивает JS (bindRunOutputPage). -->
+    <!-- Обычный <form> (не form_with): токен CSRF добавляем вручную — без него
+         protect_from_forgery в production отклоняет POST с 422 InvalidAuthenticityToken. -->
     <form id="run-cancel-form" action="<%= run_cancel_path(@run) %>" method="post">
+      <%= hidden_field_tag :authenticity_token, form_authenticity_token %>
       <button type="submit" class="btn btn-outline-danger">
         <i class="bi bi-stop-circle"></i> Прервать
       </button>

@@ -168,4 +168,39 @@ class RunCancelTest < ActionDispatch::IntegrationTest
     assert_equal "cancelled", data["status"]
     assert_process_dead(pid)
   end
+
+  # Регрессия CSRF: в production protect_from_forgery включён (в test-окружении
+  # выключен), а форма «Прервать» — обычный <form>, не form_with. Без скрытого
+  # поля authenticity_token POST отклонялся с 422 InvalidAuthenticityToken —
+  # кнопка «не работала». Проверяем: токен в форме есть, POST без токена
+  # отклоняется, POST с токеном из формы проходит и отменяет запуск.
+  test "форма отмены содержит CSRF-токен; POST без него отклоняется, с ним — проходит" do
+    h1 = create_host("web-cancel-4", ip: "10.5.1.14")
+    stub_spawn_live("sleep 30")
+
+    post_run(host_ids: [h1.id.to_s])
+    run = Run.last
+
+    get "/runs/#{run.id}"
+    token = @response.body[/name="authenticity_token"[^>]*value="([^"]+)"/, 1]
+    refute_nil token, "в форме отмены нет скрытого поля authenticity_token"
+    refute_empty token
+
+    # Включаем forgery-проверку как в production и проверяем оба поведения.
+    begin
+      ActionController::Base.allow_forgery_protection = true
+
+      assert_raises ActionController::InvalidAuthenticityToken do
+        post run_cancel_path(run)
+      end
+
+      post run_cancel_path(run), params: { authenticity_token: token }
+      assert_redirected_to run_show_path(run)
+    ensure
+      ActionController::Base.allow_forgery_protection = false
+    end
+
+    assert_equal Run::STATUS_CANCELLED, run.reload.status
+  end
+
 end
